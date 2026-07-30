@@ -1,30 +1,18 @@
-//
-//  ContentView.swift
-//  DigitalReplicaVision
-//
-//  Created by Aya Issa on 30/6/2026.
-//
-
 import SwiftUI
-import RealityKit
-import RealityKitContent
 
 struct ContentView: View {
-
     var body: some View {
-        VStack {
-            Model3D(named: "Scene", bundle: realityKitContentBundle)
-                .padding(.bottom, 50)
-
-            Text("Hello, world!")
-
-            ToggleImmersiveSpaceButton()
+        TabView {
+            HomeView()
+                .tabItem { Label("Home", systemImage: "house") }
+            UploadView()
+                .tabItem { Label("Upload", systemImage: "arrow.up.doc") }
+            ProfileView()
+                .tabItem { Label("Profile", systemImage: "person.text.rectangle") }
+            ScenariosMenuView()
+                .tabItem { Label("Experience", systemImage: "visionpro") }
+            DeleteView()
+                .tabItem { Label("Delete", systemImage: "trash") }
         }
-        .padding()
     }
-}
-
-#Preview(windowStyle: .automatic) {
-    ContentView()
-        .environment(AppModel())
 }

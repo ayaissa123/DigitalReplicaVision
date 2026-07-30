@@ -1,33 +1,18 @@
-//
-//  DigitalReplicaVisionApp.swift
-//  DigitalReplicaVision
-//
-//  Created by Aya Issa on 30/6/2026.
-//
-
 import SwiftUI
 
 @main
 struct DigitalReplicaVisionApp: App {
-
-    @State private var appModel = AppModel()
+    @StateObject private var appState = AppState()
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                .environment(appModel)
+                .environmentObject(appState)
         }
 
-        ImmersiveSpace(id: appModel.immersiveSpaceID) {
-            ImmersiveView()
-                .environment(appModel)
-                .onAppear {
-                    appModel.immersiveSpaceState = .open
-                }
-                .onDisappear {
-                    appModel.immersiveSpaceState = .closed
-                }
+        ImmersiveSpace(id: "PersonaSpace") {
+            ImmersiveExperienceView()
+                .environmentObject(appState)
         }
-        .immersionStyle(selection: .constant(.full), in: .full)
     }
 }

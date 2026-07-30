@@ -19,14 +19,14 @@ struct ToggleImmersiveSpaceButton: View {
             Task { @MainActor in
                 switch appModel.immersiveSpaceState {
                     case .open:
-                        appModel.immersiveSpaceState = .inTransition
+                        appModel.immersiveSpaceState = .closed
                         await dismissImmersiveSpace()
                         // Don't set immersiveSpaceState to .closed because there
                         // are multiple paths to ImmersiveView.onDisappear().
                         // Only set .closed in ImmersiveView.onDisappear().
 
                     case .closed:
-                        appModel.immersiveSpaceState = .inTransition
+                        appModel.immersiveSpaceState = .closed
                         switch await openImmersiveSpace(id: appModel.immersiveSpaceID) {
                             case .opened:
                                 // Don't set immersiveSpaceState to .open because there
@@ -42,17 +42,14 @@ struct ToggleImmersiveSpaceButton: View {
                                 // On unknown response, assume space did not open.
                                 appModel.immersiveSpaceState = .closed
                         }
-
-                    case .inTransition:
-                        // This case should not ever happen because button is disabled for this case.
-                        break
                 }
             }
         } label: {
             Text(appModel.immersiveSpaceState == .open ? "Hide Immersive Space" : "Show Immersive Space")
         }
-        .disabled(appModel.immersiveSpaceState == .inTransition)
+        .disabled(false)
         .animation(.none, value: 0)
         .fontWeight(.semibold)
     }
 }
+

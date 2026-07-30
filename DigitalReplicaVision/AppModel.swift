@@ -1,21 +1,18 @@
-//
-//  AppModel.swift
-//  DigitalReplicaVision
-//
-//  Created by Aya Issa on 30/6/2026.
-//
-
 import SwiftUI
+import Observation
 
-/// Maintains app-wide state
-@MainActor
+// Represents the open/closed state of the ImmersiveSpace
+enum ImmersiveSpaceState {
+    case closed
+    case open
+}
+
+// Observable application model shared through the environment
 @Observable
-class AppModel {
-    let immersiveSpaceID = "ImmersiveSpace"
-    enum ImmersiveSpaceState {
-        case closed
-        case inTransition
-        case open
-    }
-    var immersiveSpaceState = ImmersiveSpaceState.closed
+final class AppModel {
+    // The identifier for the ImmersiveSpace used in the app
+    let immersiveSpaceID: String = "ImmersiveSpace"
+
+    // Tracks whether the immersive space is currently open or closed
+    var immersiveSpaceState: ImmersiveSpaceState = .closed
 }
