@@ -9,79 +9,89 @@ import SwiftUI
 
 struct ProfileView: View {
     @EnvironmentObject var appState: AppState
-    @State private var selectedCategory: ProfileCategory? = nil
-    
+
+    private var selectedCategoryBinding: Binding<ProfileCategory?> {
+        Binding(
+            get: { appState.selectedProfileCategory },
+            set: { appState.selectedProfileCategory = $0 }
+        )
+    }
+
     var body: some View {
         NavigationSplitView {
             Group {
                 if appState.isLoading {
-                    VStack(spacing: 20) {
-                        HeroBadge(systemImage: "sparkles", diameter: 72)
+                    VStack(spacing: 16) {
                         ProgressView()
-                            .tint(.brandPrimary)
+                            .tint(.fieldPlum)
                         Text(appState.loadingMessage)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 14))
+                            .foregroundStyle(.fieldInkMuted)
                             .multilineTextAlignment(.center)
                     } .padding()
 
                 } else if let profile = appState.persona {
-                    List(profile.categories, selection: $selectedCategory) { cat in
-                        Label(cat.title, systemImage: "person.text.rectangle.fill")
-                            .foregroundStyle(.primary)
+                    List(profile.categories, selection: selectedCategoryBinding) { cat in
+                        Text(cat.title)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(.fieldInk)
                             .tag(cat)
                     }
                     .scrollContentBackground(.hidden)
                 } else {
-                    VStack(spacing: 18) {
-                        HeroBadge(systemImage: "sparkles", diameter: 88)
+                    VStack(spacing: 14) {
                         Text("No profile generated yet")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                        Button("Generate Profile") {
+                            .font(.system(size: 14))
+                            .foregroundStyle(.fieldInkMuted)
+                        Button("Generate profile") {
                             Task { await generate() }
                         }
 
-                        .buttonStyle(.brandProminent)
+                        .buttonStyle(.fieldProminent)
                         .disabled(!appState.hasUploadedData)
 
                     } .padding()
                 }
             }
-            .appBackground()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .fieldBackground()
             .navigationTitle("Digital Replica")
         } detail : {
-            if let cat = selectedCategory {
+            if let cat = appState.selectedProfileCategory {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        SectionLabel(title: cat.title, systemImage: "person.text.rectangle.fill")
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(cat.title)
+                            .font(.fieldDisplay(26))
+                            .foregroundStyle(.fieldInk)
                         Text(cat.content)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 15))
+                            .foregroundStyle(.fieldInkMuted)
+                            .lineSpacing(5)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .cardStyle()
-                    .padding(28)
+                    .frame(maxWidth: 560, alignment: .leading)
+                    .padding(36)
+                    .frame(maxWidth: .infinity)
                 }
-                .appBackground()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .fieldBackground()
                 .navigationTitle(cat.title)
             } else {
-                ContentUnavailableView("Select a Category", systemImage: "sidebar.left", description: Text("Choose a category from the list."))
-                    .appBackground()
+                StatusMessage(title: "Select a category", detail: "Choose a category from the list.")
+                    .fieldBackground()
             }
         }
     }
-    
+
     private func generate() async {
         appState.isLoading = true
         defer { appState.isLoading = false}
-        
+
         do {
             appState.persona = try await PersonaEngine.generatePersona(from:  appState.participantData, progress: {msg in appState.loadingMessage = msg}
-            
+
             )
             appState.hasGeneratedProfile = true
-            selectedCategory = appState.persona?.categories.first
+            appState.selectedProfileCategory = appState.persona?.categories.first
         } catch {
             appState.errorMessage = error.localizedDescription
         }

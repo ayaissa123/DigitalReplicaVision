@@ -134,42 +134,57 @@ struct ParticipantData { // This is the inbox for everything the participant upl
     }
 }
 
+// Identifies each tab so DeleteView can send the app back to Home after wiping data.
+enum AppTab: Hashable {
+    case home, upload, profile, scenarios, delete
+}
+
 @MainActor
 
 // This tells Swift that everything inside this class must run on the main thread (responsible for all visual updates on screen).
 // If you try to update the UI from a background thread without this, the app can crash. This function prevents that automatically.
 
 class AppState: ObservableObject {
-    
+
+    @Published var activeTab: AppTab = .home
+
     @Published var participantData = ParticipantData()
     @Published var persona: PersonaProfile? = nil
     @Published var selectedScenario: ScenarioType? = nil
-    
+
+    // Previously kept as local @State inside UploadView/ProfileView, which meant
+    // resetAll() never touched them — old "Loaded" checkmarks and the previous
+    // participant's selected category stayed on screen after a delete.
+    @Published var uploadedSources: Set<UploadView.DataSource> = []
+    @Published var selectedProfileCategory: ProfileCategory? = nil
+
     @Published var hasUploadedData = false
     @Published var hasGeneratedProfile = false
     @Published var hasCompletedScenario = false
     @Published var hasCompletedPreSurvey = false
     @Published var hasCompletedPostSurvey = false
-    
+
     @Published var isLoading = false
     @Published var loadingMessage: String = ""
     @Published var errorMessage: String? = nil
-    
+
     func resetAll() {
-        
+
         // This function is called by the Delete Data screen at the end every participant session. It resets every single property back to its starting value (empty data, nil profile, all flags false).
         // It prepares the app for the next participant without needing to restart it.
-        
+
         participantData = ParticipantData()
         persona = nil
         selectedScenario = nil
+        uploadedSources = []
+        selectedProfileCategory = nil
         hasUploadedData = false
         hasGeneratedProfile = false
         hasCompletedScenario = false
         hasCompletedPreSurvey = false
         hasCompletedPostSurvey = false
         errorMessage = nil
-        
+
         // Each line here sets one property back to its initial state. participantData gets a fresh empty ParticipantData object. persona becomes nil again. All the true/false flags go back to false.
         // This is essentially hitting the factory reset button on all the data while the app keeps running.
     }

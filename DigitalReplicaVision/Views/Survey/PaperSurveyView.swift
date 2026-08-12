@@ -10,20 +10,21 @@ import SwiftUI
 struct PaperSurveyView: View {
     @EnvironmentObject var appState: AppState
     let phase: SurveyPhase
-    
+
     enum SurveyPhase {case pre, post}
-    
+
     var body: some View {
-        VStack(spacing: 28) {
-            HeroBadge(systemImage: phase == .pre ? "clipboard" : "checkmark.clipboard")
-                .padding(.top, 40)
-            Text(phase == .pre ? "Pre-Experience Survey" : "Post-Experience Survey")
-                .font(.title.bold())
+        VStack(spacing: 24) {
+            FieldEyebrow(title: phase == .pre ? "Before your experience" : "After your experience")
+                .padding(.top, 44)
+            Text(phase == .pre ? "Pre-experience survey" : "Post-experience survey")
+                .font(.fieldDisplay(28))
+                .foregroundStyle(.fieldInk)
             Text(phase == .pre ? "Please answer the following questions before your experience. Once you are done press continue to start the experience." : "Please answer the following questions after your experience. Once you are done press continue.")
+                .font(.system(size: 14))
                 .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: 460)
-                .cardStyle()
+                .foregroundStyle(.fieldInkMuted)
+                .frame(maxWidth: 420)
             Button("Continue") {
                 if phase == .pre {
                     appState.hasCompletedPreSurvey = true
@@ -31,13 +32,12 @@ struct PaperSurveyView: View {
                     appState.hasCompletedPostSurvey = true
                 }
             }
-
-            .buttonStyle(.brandProminent)
-            .controlSize(.large)
+            .buttonStyle(.fieldProminent)
             Spacer()
 
         }
-
         .padding(36)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .fieldBackground()
     }
 }

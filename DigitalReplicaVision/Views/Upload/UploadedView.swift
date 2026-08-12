@@ -14,7 +14,6 @@ struct UploadView: View {
     @EnvironmentObject var appState: AppState
     @State private var activeSource: DataSource? = nil
     @State private var showPicker = false
-    @State private var uploaded: Set<DataSource> = []
     @State private var toast: String? = nil
     
     enum DataSource: String, CaseIterable, Identifiable {
@@ -118,20 +117,26 @@ struct UploadView: View {
         NavigationStack {
             List {
                 Section {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Transfer data export files to this Mac via iCloud Drive or USB, then select each file below. You can select the full export .zip or an individual JSON/CSV/JS file — a zip is scanned automatically for every source it contains.")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        FieldEyebrow(title: "Data sources")
+                        Text("Transfer export files to this Mac via iCloud Drive or USB, then select each one below. You can select the full export .zip or an individual JSON/CSV/JS file — a zip is scanned automatically for every source it contains.")
+                            .font(.system(size: 13))
+                            .foregroundStyle(.fieldInkMuted)
 
-                        HStack {
-                            ProgressView(value: Double(uploaded.count), total: Double(DataSource.allCases.count))
-                                .tint(.brandPrimary)
-                            Text("\(uploaded.count)/\(DataSource.allCases.count)")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 10) {
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule().fill(Color.fieldInk.opacity(0.08))
+                                    Capsule().fill(Color.fieldPlum)
+                                        .frame(width: geo.size.width * CGFloat(appState.uploadedSources.count) / CGFloat(DataSource.allCases.count))
+                                }
+                            }
+                            .frame(height: 4)
+                            Text("\(appState.uploadedSources.count)/\(DataSource.allCases.count)")
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundStyle(.fieldInkMuted)
                         }
                     }
-                    .cardStyle()
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
                 }
@@ -140,24 +145,28 @@ struct UploadView: View {
 
                     Section {
                         ForEach(DataSource.allCases.filter {$0.group == group}) { source in
-                            DataSourceRow(source: source, isLoaded: uploaded.contains(source)) {
+                            DataSourceRow(source: source, isLoaded: appState.uploadedSources.contains(source)) {
                                 activeSource = source
                                 showPicker = true
                             }
                         }
-                        .listRowBackground(Color.clear)
+                        .listRowBackground(Color.fieldCard)
                     } header: {
-                        Label(group, systemImage: groupIcon(group))
+                        Text(group.uppercased())
+                            .font(.system(size: 11, weight: .semibold))
+                            .tracking(1.2)
+                            .foregroundStyle(.fieldInkMuted)
                     }
                 }
 
-                if !uploaded.isEmpty {
+                if !appState.uploadedSources.isEmpty {
                     Section {
-                        Button("Continue to Profile ->") {
+                        Button("Continue to profile") {
                             appState.hasUploadedData = true
+                            appState.activeTab = .profile
                         }
 
-                        .buttonStyle(.brandProminent)
+                        .buttonStyle(.fieldProminent)
                         .frame(maxWidth: .infinity)
                         .listRowBackground(Color.clear)
                         .listRowSeparator(.hidden)
@@ -166,7 +175,7 @@ struct UploadView: View {
             }
 
             .scrollContentBackground(.hidden)
-            .appBackground()
+            .fieldBackground()
             .navigationTitle("Load Participant Data")
             .fileImporter(
                 isPresented: $showPicker,
@@ -175,13 +184,15 @@ struct UploadView: View {
             ) { result in
                 Task {await handlePick(result) }
             }
-            
+
             .overlay(alignment: .bottom) {
                 if let t = toast {
                     Text(t)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.fieldCard)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .background(Color.fieldInk, in: RoundedRectangle(cornerRadius: 10))
                         .padding(.bottom, 40)
                         .task {
                             try? await Task.sleep(for: .seconds(2))
@@ -210,7 +221,7 @@ struct UploadView: View {
         do {
             let data = try Data(contentsOf: url)
             apply(data, to: source)
-            uploaded.insert(source)
+            appState.uploadedSources.insert(source)
             toast = "\(source.rawValue) loaded successfully"
         } catch {
             appState.errorMessage = error.localizedDescription
@@ -229,7 +240,7 @@ struct UploadView: View {
                 _ = try archive.extract(entry) { chunk in data.append(chunk) }
 
                 apply(data, to: source)
-                uploaded.insert(source)
+                appState.uploadedSources.insert(source)
                 matched.append(source)
             }
 
@@ -267,26 +278,22 @@ private struct DataSourceRow: View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(source.rawValue)
-                    .font(.callout.weight(.medium))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(.fieldInk)
                 Text(source.fileHint)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.fieldInkMuted)
             }
 
             Spacer()
 
             if isLoaded {
-                Label("Loaded", systemImage: "checkmark.circle.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.brandSuccess)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(Color.brandSuccess.opacity(0.15), in: Capsule())
+                Label("Loaded", systemImage: "checkmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.fieldMoss)
             } else {
-                Button("Select File", action: onSelect)
-                    .buttonStyle(.bordered)
-                    .tint(.brandPrimary)
-                    .controlSize(.small)
+                Button("Select file", action: onSelect)
+                    .buttonStyle(.fieldLink)
             }
         }
         .padding(.vertical, 6)

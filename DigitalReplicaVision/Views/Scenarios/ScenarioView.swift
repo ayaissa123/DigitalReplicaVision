@@ -8,6 +8,7 @@
 import SwiftUI
 import RealityKit
 import FoundationModels
+import RealityKitContent
 
 struct ScenariosMenuView: View {
     
@@ -18,7 +19,7 @@ struct ScenariosMenuView: View {
         NavigationStack {
             Group {
                 if !appState.hasGeneratedProfile {
-                    ContentUnavailableView("Generate Your Profile First", systemImage: "sparkles", description: Text("Go to the Profile tab and generate the digital replica first."))
+                    StatusMessage(title: "Generate your profile first", detail: "Go to the Profile tab and generate the digital replica first.")
                 } else if !appState.hasCompletedPreSurvey {
                     PaperSurveyView(phase: .pre)
                         .environmentObject(appState)
@@ -27,11 +28,17 @@ struct ScenariosMenuView: View {
                         .environmentObject(appState)
                 } else if !appState.hasCompletedScenario {
                     ScrollView {
-                        VStack(spacing: 20) {
-                            HeroBadge(systemImage: "visionpro", diameter: 88)
-                            Text("Choose a Scenario").font(.title2.bold())
-                            Text("Select the experience you would like to explore.")
-                                .font(.callout).foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 20) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Choose a scenario")
+                                    .font(.fieldDisplay(28))
+                                    .foregroundStyle(.fieldInk)
+                                Text("Select the experience you would like to explore.")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(.fieldInkMuted)
+                            }
+                            .padding(.top, 20)
+
                             ForEach(ScenarioType.allCases) { scenario in
                                 ScenarioCard(scenario: scenario) {
                                     Task {await launch(scenario)}
@@ -42,19 +49,27 @@ struct ScenariosMenuView: View {
                         .frame(maxWidth: 640)
                     }
                 } else {
-                    ContentUnavailableView("Session Complete",
-                    systemImage: "checkmark.circle",
-                    description: Text("Both surveys completed. Please proceed to Delete Data."))
+                    StatusMessage(title: "Session complete", detail: "Both surveys completed. Please proceed to Delete Data.")
                 }
             }
-            .appBackground()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .fieldBackground()
             .navigationTitle("Experience")
         }
     }
     
     private func launch(_ scenario: ScenarioType) async {
         appState.selectedScenario = scenario
-        await openImmersiveSpace(id: "PersonaSpace")
+        switch await openImmersiveSpace(id: "PersonaSpace") {
+        case .opened:
+            break
+        case .userCancelled:
+            break
+        case .error:
+            appState.errorMessage = "Couldn't open the immersive scenario. Make sure no other immersive space is open, then try again."
+        @unknown default:
+            appState.errorMessage = "Couldn't open the immersive scenario."
+        }
     }
 }
 
@@ -62,25 +77,25 @@ struct ScenarioCard: View {
     let scenario: ScenarioType
     let onLaunch: () -> Void
     var body: some View {
-        HStack(spacing: 18) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(LinearGradient.brand)
-                    .frame(width: 52, height: 52)
-                Image(systemName: scenario.icon)
-                    .font(.system(size: 22, weight: .medium))
-                    .foregroundStyle(.white)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(scenario.rawValue).font(.headline)
-                Text(scenario.description).font(.callout).foregroundStyle(.secondary)
+        HStack(spacing: 16) {
+            Image(systemName: scenario.icon)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(.fieldPlum)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(scenario.rawValue)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.fieldInk)
+                Text(scenario.description)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.fieldInkMuted)
             }
             Spacer()
-            Button("Launch", action: onLaunch)
-                .buttonStyle(.brandProminent)
+            Button("Launch \u{2192}", action: onLaunch)
+                .buttonStyle(.fieldLink)
         }
         .frame(maxWidth: 600)
-        .cardStyle()
+        .fieldCard()
         .hoverEffect(.highlight)
     }
 }
@@ -95,16 +110,26 @@ struct ImmersiveExperienceView: View {
 
     var body: some View {
         RealityView { content in
-            // empty — panels added via update closure
-        } update: { content in
-            content.entities.removeAll()
-            guard currentStep < steps.count else { return }
-            let step = steps[currentStep]
+            // The digital replica itself — loaded once, not rebuilt every step.
+            if let replica = try? await Entity(named: "robot", in: realityKitContentBundle) {
+                replica.name = "DigitalReplica"
+                replica.position = SIMD3(-0.35, 0, -1.8)
+                content.add(replica)
+            }
+
+            // Companion panel showing the AI-generated reasoning for the current step.
             let panel = ModelEntity(
                 mesh: .generateBox(width: 0.6, height: 0.4, depth: 0.01, cornerRadius: 0.02),
-                materials: [SimpleMaterial(color: .init(white: 0.1, alpha: 0.85), isMetallic: false)]
+                materials: [SimpleMaterial(color: .init(red: 0.294, green: 0.227, blue: 0.471, alpha: 0.92), isMetallic: false)]
             )
-            panel.position = SIMD3(0, 1.5, -1.5)
+            panel.name = "StepPanel"
+            panel.position = SIMD3(0.55, 1.4, -1.6)
+            content.add(panel)
+        } update: { content in
+            guard let panel = content.entities.first(where: { $0.name == "StepPanel" }) else { return }
+            panel.children.removeAll()
+            guard currentStep < steps.count else { return }
+            let step = steps[currentStep]
             let textEntity = ModelEntity()
             let textMesh = MeshResource.generateText(
                 "\(step.title)\n\(step.reasoning)",
@@ -115,10 +140,9 @@ struct ImmersiveExperienceView: View {
                 lineBreakMode: .byWordWrapping
             )
             textEntity.model = ModelComponent(mesh: textMesh,
-                materials: [SimpleMaterial(color: .white, isMetallic: false)])
+                materials: [SimpleMaterial(color: .init(red: 0.984, green: 0.976, blue: 0.957, alpha: 1.0), isMetallic: false)])
             textEntity.position = SIMD3(-0.27, -0.17, 0.02)
             panel.addChild(textEntity)
-            content.add(panel)
         }
         .onAppear {
                     Task {

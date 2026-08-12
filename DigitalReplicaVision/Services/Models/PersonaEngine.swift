@@ -205,19 +205,49 @@ class PersonaEngine {
         from data: ParticipantData,
         progress: @escaping (String) -> Void
     ) async throws -> PersonaProfile {
-        
+
+        switch SystemLanguageModel.default.availability {
+        case .available:
+            break
+        case .unavailable(let reason):
+            throw PersonaEngineError.modelUnavailable(message(for: reason))
+        }
+
         let session = LanguageModelSession()
         let summary = data.combinedSummary()
         var results: [ProfileCategory] = []
-        
+
         for (index, item) in categories.enumerated() {
             progress("Generating \(item.title)... (\(index + 1)/\(categories.count))")
             let prompt = item.prompt.replacingOccurrences(of: "{DATA}", with: summary)
             let response = try await session.respond(to: prompt)
             results.append(ProfileCategory(title: item.title, content: response.content))
         }
-        
+
         return PersonaProfile(categories: results)
+    }
+
+    private static func message(for reason: SystemLanguageModel.Availability.UnavailableReason) -> String {
+        switch reason {
+        case .deviceNotEligible:
+            return "This device doesn't support Apple Intelligence, so a digital replica can't be generated on it."
+        case .appleIntelligenceNotEnabled:
+            return "Apple Intelligence is turned off. Enable it in Settings > Apple Intelligence & Siri, then try again."
+        case .modelNotReady:
+            return "The on-device model is still downloading. Try again in a few minutes."
+        @unknown default:
+            return "Apple Intelligence isn't available on this device right now."
+        }
+    }
+}
+
+enum PersonaEngineError: LocalizedError {
+    case modelUnavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .modelUnavailable(let message): return message
+        }
     }
 }
 
