@@ -14,5 +14,6 @@ struct DigitalReplicaVisionApp: App {
             ImmersiveExperienceView()
                 .environmentObject(appState)
         }
+        .immersionStyle(selection: .constant(.mixed), in: .mixed)
     }
 }
