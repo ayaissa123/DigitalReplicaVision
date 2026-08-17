@@ -30,25 +30,19 @@ struct PersonaProfile: Codable {
 // This is the container for the Full digital replica profile, all 11 categories bundled together.
 
 enum ScenarioType: String, CaseIterable, Identifiable {
-    
+
     case groceryShopping = "Grocery Shopping"
-    case targetedAdvertising = "Targeted Advertising"
-    case consumingMedia = "Consuming Media"
     var id: String {rawValue}
-    
+
     var description: String {
         switch self {
         case .groceryShopping:       return "Your replica selects products based on your purchasing profile."
-        case .consumingMedia:        return "Your replica curates a feed based on your personality and politics."
-        case .targetedAdvertising:   return "Your replica is served ads based on sensitive profile inferences."
         }
     }
 
     var icon: String {
         switch self {
         case .groceryShopping:       return "cart.fill"
-        case .consumingMedia:        return "play.rectangle.fill"
-        case .targetedAdvertising:   return "megaphone.fill"
         }
     }
 }
