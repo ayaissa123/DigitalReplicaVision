@@ -48,6 +48,64 @@ enum ScenarioType: String, CaseIterable, Identifiable {
 }
 // An enum is a fixed list of named choices. String means each case has a text value attached. CaseIterable lets your code say give me all the cases automatically.
 
+/// The five platforms UploadView collects data from. Each has exactly one
+/// upload slot that accepts that platform's full export zip (LinkedIn also
+/// accepts a bare Profile.csv).
+enum Platform: String, CaseIterable, Identifiable {
+
+    case google, facebook, instagram, twitter, linkedin
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .google:    return "Google"
+        case .facebook:  return "Facebook"
+        case .instagram: return "Instagram"
+        case .twitter:   return "Twitter / X"
+        case .linkedin:  return "LinkedIn"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .google:    return "Full Google Takeout export (.zip)"
+        case .facebook:  return "Full Facebook data export (.zip)"
+        case .instagram: return "Full Instagram data export (.zip)"
+        case .twitter:   return "Full Twitter / X archive (.zip)"
+        case .linkedin:  return "Full LinkedIn data export (.zip), or Profile.csv directly"
+        }
+    }
+
+    var downloadHint: String {
+        switch self {
+        case .google:    return "takeout.google.com"
+        case .facebook:  return "Settings → Your Facebook Information → Download Your Information"
+        case .instagram: return "Settings → Privacy → Download Your Data"
+        case .twitter:   return "Settings → Your Account → Download an archive of your data"
+        case .linkedin:  return "Settings → Data Privacy → Get a copy of your data"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .google:    return "magnifyingglass"
+        case .facebook:  return "person.2.fill"
+        case .instagram: return "camera.fill"
+        case .twitter:   return "at"
+        case .linkedin:  return "briefcase.fill"
+        }
+    }
+}
+
+/// What UploadView found the last time a participant uploaded a given
+/// platform's export — enough to show "Loaded — 847 searches, ..." or flag
+/// a partial upload without re-scanning the archive.
+struct PlatformUploadStatus {
+    var summary: String
+    var isPartial: Bool
+}
+
 struct ParticipantData { // This is the inbox for everything the participant uploads. The extracted text from a JSON files is stored here before it gets turned into an AI profile.
     
     var googleSearches: [String] = []
@@ -69,62 +127,62 @@ struct ParticipantData { // This is the inbox for everything the participant upl
     // Each of these are a list (array) of plain text strings: one array per data source. They are all empty because nothing has been uploaded yet.
     // LinkedIn only gives you one piece of useful data, so instead of an array, this is a single text value. It starts empty.
     
-    func combinedSummary(limit: Int = 80) -> String {
-        // This defines a function: a reusable block of code that does one job. It takes all the separate arrays and squash them into one big text summary that gets sent to Apple Intelligence.
-        // The limit 80 means that it accepts an optional number (how many items to include per category) defaulting to 80 if not specified.
-        
+    func combinedSummary(limit: Int = 100) -> String {
+        // Flattens every uploaded data source into one text block that becomes
+        // the {DATA} placeholder in each PersonaEngine prompt.
+        //
+        // The original project retrieved context with FAISS: for every
+        // prediction it embedded ~100 of the *most semantically relevant*
+        // entries (and deliberately kept duplicates, because a repeated search
+        // term signals stronger interest). Apple Intelligence runs fully
+        // on-device with no vector store, so instead of semantic retrieval
+        // this frequency-ranks each source — the most-repeated items lead,
+        // with an "×N" count — so the strongest signals survive the per-source
+        // cap the same way the original's duplicate-retrieval favoured them.
+
         var parts: [String] = []
-        // An empty list that will collect each finished sentence as the function builds them.
-        
-        if !googleSearches.isEmpty {
-            parts.append("Google searched: " + googleSearches.prefix(limit).joined(separator: ", "))
+
+        func add(_ label: String, _ items: [String], cap: Int) {
+            let cleaned = items
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard !cleaned.isEmpty else { return }
+
+            var counts: [String: Int] = [:]
+            var firstSeen: [String] = []
+            for item in cleaned {
+                let key = item.lowercased()
+                if counts[key] == nil { firstSeen.append(item) }
+                counts[key, default: 0] += 1
+            }
+            let ranked = firstSeen.sorted {
+                (counts[$0.lowercased()] ?? 0) > (counts[$1.lowercased()] ?? 0)
+            }
+            let shown = ranked.prefix(cap).map { item -> String in
+                let c = counts[item.lowercased()] ?? 1
+                return c > 1 ? "\(item) (\u{00D7}\(c))" : item
+            }
+            let more = ranked.count > cap ? " (+\(ranked.count - cap) more)" : ""
+            parts.append("\(label) [\(cleaned.count) total, most frequent first]: "
+                         + shown.joined(separator: ", ") + more)
         }
-        
-        if !youtubeWatched.isEmpty {
-            parts.append("Youtube videos watched: " + youtubeWatched.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !mapsLocations.isEmpty {
-            parts.append("Places visited: " + mapsLocations.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !facebookLikes.isEmpty {
-            parts.append("Facebook likes: " + facebookLikes.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !facebookPosts.isEmpty {
-            parts.append("Facebook posts: " + facebookPosts.prefix(40).joined(separator: ", "))
-        }
-        
-        if !facebookAdPreferences.isEmpty {
-            parts.append("Facebook ad preferences: " + facebookAdPreferences.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !facebookOffMeta.isEmpty {
-            parts.append("Off-Facebook activity: " + facebookOffMeta.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !instagramTopics.isEmpty {
-            parts.append("Instagram interests: " + instagramTopics.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !twitterTweets.isEmpty {
-            parts.append("Tweets posted: " + twitterTweets.prefix(limit).joined(separator: ", "))
-        }
-        
-        if !twitterLikes.isEmpty {
-            parts.append("Twitter likes: " + twitterLikes.prefix(limit).joined(separator: ", "))
-        }
-        
+
+        add("Google searches", googleSearches, cap: limit)
+        add("YouTube videos watched", youtubeWatched, cap: limit)
+        add("Google Maps places and routes", mapsLocations, cap: limit)
+        add("Facebook likes and reactions", facebookLikes, cap: limit)
+        add("Facebook posts", facebookPosts, cap: 30)
+        add("Facebook ad-interest categories (what Meta thinks you want)", facebookAdPreferences, cap: limit)
+        add("Off-Facebook activity (other apps and sites sharing your data with Meta)", facebookOffMeta, cap: limit)
+        add("Instagram algorithmic interest topics", instagramTopics, cap: limit)
+        add("Tweets posted", twitterTweets, cap: 60)
+        add("Tweets liked", twitterLikes, cap: 60)
+
         if !LinkedInTitle.isEmpty {
-            parts.append("LinkedIn job titles " + LinkedInTitle)
+            parts.append("LinkedIn profile — " + LinkedInTitle)
         }
-        
-        // The ! means NOT. This check avoids writing useless empty sentences when the participant never uploaded any data.
-        
-        return parts.joined(separator: ". ")
-        
-        // The final step: Take every sentence collected in parts and stich them into one paragraph.
+
+        return parts.joined(separator: "\n\n")
     }
 }
 
@@ -149,7 +207,7 @@ class AppState: ObservableObject {
     // Previously kept as local @State inside UploadView/ProfileView, which meant
     // resetAll() never touched them — old "Loaded" checkmarks and the previous
     // participant's selected category stayed on screen after a delete.
-    @Published var uploadedSources: Set<UploadView.DataSource> = []
+    @Published var platformUploads: [Platform: PlatformUploadStatus] = [:]
     @Published var selectedProfileCategory: ProfileCategory? = nil
 
     @Published var hasUploadedData = false
@@ -170,7 +228,7 @@ class AppState: ObservableObject {
         participantData = ParticipantData()
         persona = nil
         selectedScenario = nil
-        uploadedSources = []
+        platformUploads = [:]
         selectedProfileCategory = nil
         hasUploadedData = false
         hasGeneratedProfile = false

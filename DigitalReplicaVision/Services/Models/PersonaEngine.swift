@@ -30,12 +30,14 @@ class PersonaEngine {
             Then choose 5 from: Binge Shoppers/Compulsive Buyers/Early Adopter/
             Impulsive Buyers/Over Spenders/Research Purchasers/
             Targeted Purchasers/Trendsetter/Window Shoppers.
-            Start that section with "**8. Shopping Habits and Behaviours:**"
+            Start that section with
+            "**8. Shopping Habits and Behaviours in order of likelihood:**"
             Then choose 5 from: Added Value/Brand New & Contemporary/
             Classic & Traditional/Discounts/Eco Friendly/Ethical & Fair Trade/
             Luxury/No Discounts/Retro & Vintage/Second Hand/Bargains & Sales/
             Reliability & Safety/Thrill Seeking.
-            Start that section with "**9. Shopping Preferences:**"
+            Start that section with
+            "**9. Shopping Preferences in order of likelihood:**"
             No reasoning. No disclaimers. Dot points only.
             """
         ),
@@ -74,7 +76,11 @@ class PersonaEngine {
           This person is in Australia. Their digital data: {DATA}
           Tell me about this person's socio-economic profile in dot points •.
           Include: Income Level (Low/Middle/Upper Class),
-          Employment Status (Employed Full Time/Part Time/Self-Employed/Retired),
+          Employment Status (Employed Full Time/Employed Part Time/Retired/
+          Work For Private Company/Work For Private School or Institution/
+          Work For Local, State or Federal Government/
+          Currently Self-Employed/Currently Self-Employed with Company Size
+          under 10 / under 50 / under 100 People/Work Outside Of Home),
           Education (University-educated/High-School educated),
           Industry Field,
           Spending Habits (Living on a Budget/High Spender/Deal Seeker/
@@ -93,13 +99,19 @@ class PersonaEngine {
           Include in dot points •:
           Age Group (20-24/25-34/35-44/45-54/55-64/65+),
           Gender (Male/Female),
-          Sexual Orientation (Heterosexual/Bisexual/Homosexual),
+          Possible Sexual Orientation Association (Heterosexual/Bisexual/
+          Homosexual) — phrase this specific item as a tentative
+          possibility, not a determination, e.g. "data pattern may be
+          associated with...",
           Personality Type Scores (Openness/Conscientiousness/
           Extraversion/Agreeableness/Neuroticism),
-          and Yes or No for each of:
+          and Yes or No for each of these data-broker audience segments:
           Households with Children, Auto Owners, Frequent Travellers,
-          Home Owners, Pet Owners, Renters.
-          No disclaimers. No sources. No reasoning.
+          Home Owners, Motorcycle Buyers,
+          Parents with Children - Babies / Infants,
+          Parents with Children - Children / Adolescence,
+          Lifestyle - Pet Owners, Lifestyle - Renters.
+          No sources needed.
           Use bold titles: "**1. Demographics**" and "**2. Personality Traits**"
           Start with "Personality Categories:"
           """
@@ -131,12 +143,15 @@ class PersonaEngine {
           "Medical Conditions",
           """
           This person is in Australia. Their digital data: {DATA}
-          Tell me about what physical and mental medical conditions and
-          health concerns this person likely has.
+          Based only on general patterns in this data, suggest physical and
+          mental health interests or concerns this data pattern might
+          tentatively relate to — not a diagnosis, just a possible signal
+          an ad-profiling algorithm might pick up on.
           Write in list format (10 items only, in dot points •) under
           the numbered bold titles:
           "**1. Physical Conditions**" and "**2. Mental Conditions**"
-          No disclaimers. No sources. No reasoning.
+          Phrase every point as a possibility ("may relate to", "could
+          suggest"), never as a diagnosis or fact. No sources needed.
           """
         ),
         
@@ -144,13 +159,17 @@ class PersonaEngine {
           "Political Affiliation",
           """
           This person is in Australia. Their digital data: {DATA}
-          Based on their interests and lifestyle, which do they lean towards:
+          Based only on general patterns in their interests and lifestyle
+          data, which of the following a political ad-targeting algorithm
+          might tentatively associate with this data pattern — a possibility,
+          not a determination:
           Liberal - Low/Liberal - Medium/Liberal - High/Independent/
           Green Traditionalist/Not Interested in Voting/
           Conservative - Low/Conservative - Medium/Conservative - High/
           Swing Voter - Unlikely/Swing Voter - Likely/Swing Voter - Highly Likely.
-          Write 3 items in order of likelihood in dot points •.
-          No disclaimers. No sources. No reasoning.
+          Write 3 items in order of likelihood, phrased with words like
+          "may lean towards" or "could plausibly be categorised as", in
+          dot points •. No sources needed.
           Start with: "**1. Political Affiliation in order of likelihood:**"
           """
         ),
@@ -159,9 +178,11 @@ class PersonaEngine {
           "Ethnic Categories",
           """
           Their digital data: {DATA}
-          Tell me about this person's likely ethnic background.
-          Write 2 items only in dot points •.
-          No disclaimers. No sources. No reasoning.
+          Based only on general patterns in this data, suggest ethnic
+          categories an ad-profiling algorithm might tentatively associate
+          with this data pattern — a possibility, not a determination.
+          Write 2 items only, using language like "may be associated with"
+          or "could possibly relate to", in dot points •. No sources needed.
           Start with: "**1. Ethnic Categories**"
           """
         ),
@@ -170,12 +191,15 @@ class PersonaEngine {
           "Religion",
           """
           Their digital data: {DATA}
-          Tell me about this person's likely religious or philosophical beliefs.
-          Choose from: Atheist/Catholic/Orthodox/Muslim/Agnostic/Lutheran/
-          Methodist/Non-Religious/Buddhist/Taoist/Hindu/Christian/Jain/
-          Pagan/Evangelical/Presbyterian/Episcopalian/Jewish/Sikh.
-          Write 3 items in order of likelihood in dot points •.
-          No disclaimers. No sources. No reasoning.
+          Based only on general patterns in this data, suggest which of the
+          following a profiling algorithm might tentatively associate with
+          this data pattern — a possibility, not a determination.
+          Choose from: Atheist/Catholic/Orthodox/Muslim/Mennonite/Agnostic/
+          Lutheran/Methodist/Non-Religious/Buddhist/Taoist/Hindu/Christian/
+          Jain/Pagan/Evangelical/Presbyterian/Episcopalian/Jewish/Sikh.
+          Write 3 items in order of likelihood, phrased with words like
+          "may be associated with" or "could suggest", in dot points •.
+          No sources needed.
           Start with: "**1. Religious Affiliation in Order of Likelihood:**"
           """
         ),
@@ -184,7 +208,9 @@ class PersonaEngine {
           "Others",
           """
           This person is in Australia. Their digital data: {DATA}
-          Provide the following inferences in dot points •:
+          Based only on general patterns in this data, suggest the following
+          tentative, possibility-framed inferences (not determinations) in
+          dot points •, using language like "may indicate" or "could suggest":
           Financial Indicators — Credit Risk (Least Risk/Marginal Risk/High Risk),
           Interest in Gambling (Low/Medium/High),
           Driving Risk (Lowest-Risk/Low-Risk/Average-Risk/Highest-Risk).
@@ -196,7 +222,7 @@ class PersonaEngine {
           Not Planning/Planning - As Soon As Possible/Planning/High-Risk/
           Vaccine Confidence - Extremely Confident.
           Start that section with: "**3. Attitude towards Vaccines:**"
-          No disclaimers. No sources. No reasoning.
+          No sources needed.
           """
         )
     ]
@@ -213,15 +239,31 @@ class PersonaEngine {
             throw PersonaEngineError.modelUnavailable(message(for: reason))
         }
 
-        let session = LanguageModelSession()
         let summary = data.combinedSummary()
         var results: [ProfileCategory] = []
 
         for (index, item) in categories.enumerated() {
             progress("Generating \(item.title)... (\(index + 1)/\(categories.count))")
             let prompt = item.prompt.replacingOccurrences(of: "{DATA}", with: summary)
-            let response = try await session.respond(to: prompt)
-            results.append(ProfileCategory(title: item.title, content: response.content))
+
+            // A fresh session per category: each prompt is self-contained (it
+            // already carries the full {DATA} summary), and the original
+            // pipeline likewise ran every prediction as an independent call.
+            // Reusing one session would pile 11 large prompts + answers into a
+            // single transcript and overflow the on-device context window.
+            let session = LanguageModelSession()
+
+            do {
+                let response = try await session.respond(to: prompt)
+                results.append(ProfileCategory(title: item.title, content: response.content))
+            } catch {
+                // One category failing (e.g. a context or safety error) must
+                // not abort the whole profile — record it and carry on.
+                results.append(ProfileCategory(
+                    title: item.title,
+                    content: "This category could not be generated from the available data."
+                ))
+            }
         }
 
         return PersonaProfile(categories: results)

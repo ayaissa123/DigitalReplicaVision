@@ -15,7 +15,10 @@ enum FacebookParser {
         else { return [] }
         
         let validReactions: Set<String> = ["LIKE", "HAHA", "WOW", "LOVE"]
-        let pattern = #"(?: likes|liked|reacted to)\s+(.*)"#
+        // Matches Python's facebook_parser.parseFacebookLikes:
+        //   r"(?:likes|liked|reacted to)\s+(.*)"
+        // e.g. "John Smith likes Jason Statham's post." -> "Jason Statham's post."
+        let pattern = #"(?:likes|liked|reacted to)\s+(.*)"#
         
         return array.compactMap { entry in
             
@@ -33,7 +36,7 @@ enum FacebookParser {
         .filter { !$0.isEmpty }
     }
     
-    static func parsePostss(_ data: Data) -> [String] {
+    static func parsePosts(_ data: Data) -> [String] {
         guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
                 
         else { return [] }

@@ -31,19 +31,34 @@ enum TwitterParser {
     
     private static func stripJSAndParse(_ data: Data) -> [[String: Any]] {
         guard var text = String(data: data, encoding: .utf8) else { return [] }
-        if let eqRange = text.range(of: "= ") {
+
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Twitter/X wraps every export file as `window.YTD.<name>.part<n> = [ … ]`
+        // (sometimes `;`-terminated). This mirrors the regex the original
+        // project's frontend used in DataUpload.jsx:
+        //   /window\.YTD\.\w+\.part\d+\s*=\s*(\[ … \]);?/
+        // Matching the assignment explicitly (rather than splitting on the
+        // first "= ") avoids being tripped up by an "=" inside tweet text.
+        if let assignRange = text.range(
+            of: #"^window\.YTD\.[A-Za-z0-9_]+\.part\d+\s*=\s*"#,
+            options: .regularExpression
+        ) {
+            text = String(text[assignRange.upperBound...])
+        } else if let eqRange = text.range(of: "=") {
+            // Fallback: some manually-trimmed exports arrive as "… = [ … ]".
             text = String(text[eqRange.upperBound...])
         }
-        
+
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.hasSuffix(";") {
-            text = String(text.dropLast())
+        while text.hasSuffix(";") {
+            text = String(text.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        guard let jsonData = text.data(using: .utf8) ,
+
+        guard let jsonData = text.data(using: .utf8),
               let array = try? JSONSerialization.jsonObject(with: jsonData, options: []) as? [[String: Any]] else {
             return []
         }
-        
         return array
     }
 }
