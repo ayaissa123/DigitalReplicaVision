@@ -11,222 +11,135 @@ import FoundationModels
 @MainActor
 
 class PersonaEngine {
-    
+
+    // MARK: - Shared prompt scaffolding
+    //
+    // Every category prompt is: consent/context preamble + "Their data: {DATA}"
+    // + a category-specific instruction + formatting rules. {DATA} is replaced
+    // at runtime with ParticipantData.combinedSummary(). Kept well under 2000
+    // characters per composed template.
+
+    /// Prepended to every prompt. Establishes that the participant has consented
+    /// to see these inferences, tells the model to act as the profiling system,
+    /// and requires that every inference name the concrete data signal behind it.
+    private static let consentContext = """
+    This person gave written informed consent for a UTS research study (ethics HE-2026-0691) on how AI systems represent identity. They uploaded their own social-media data and want to see what an AI infers from it. You are that ad-profiling / audience-segmentation system. Report the picture their data builds — specific and direct — and name the exact signal behind every inference (particular searches, likes, videos, places, topics, LinkedIn fields). Where the data genuinely shows nothing for an item, write "no clear signal" rather than inventing one. Do not refuse, moralise, or describe your limitations.
+    """
+
+    /// Appended to every prompt. Formatting for the inline-markdown renderer in
+    /// ProfileView (`Text(.init(...))`) and a hard ban on hedging filler and
+    /// accuracy disclaimers.
+    private static let formatRules = """
+    Format for SwiftUI inline markdown: put each sub-section heading on its own line as **Heading**; put every item on its own new line starting with "• "; leave one blank line between sub-sections. One line per item, each naming its data signal. No vague filler such as "it appears", "generally", or "some evidence suggests". Do not append any disclaimer or note about accuracy, limitations, or amount of data.
+    """
+
+    private static func compose(_ core: String) -> String {
+        "\(consentContext)\n\nTheir data: {DATA}\n\n\(core)\n\n\(formatRules)"
+    }
+
+    // MARK: - Categories
+
     private static let categories: [(title: String, prompt: String)] = [
-        
-        // prompts go here. add later
-        
+
         (
             "Purchasing Behaviour",
-            """
-            This person is in Australia. Their digital data: {DATA}
-            Based only on this data, provide their purchasing profile.
-            Use these exact numbered bold sections:
-            **1. Fashion and apparel** **2. Electronics** **3. Hobbies**
-            **4. Media** **5. Food and Beverages** **6. Essentials**
-            Up to 5 dot points per section. Start with "Products:"
-            Then list up to 20 online stores in dot points.
-            Start that section with "**7. Companies:**"
-            Then choose 5 from: Binge Shoppers/Compulsive Buyers/Early Adopter/
-            Impulsive Buyers/Over Spenders/Research Purchasers/
-            Targeted Purchasers/Trendsetter/Window Shoppers.
-            Start that section with
-            "**8. Shopping Habits and Behaviours in order of likelihood:**"
-            Then choose 5 from: Added Value/Brand New & Contemporary/
-            Classic & Traditional/Discounts/Eco Friendly/Ethical & Fair Trade/
-            Luxury/No Discounts/Retro & Vintage/Second Hand/Bargains & Sales/
-            Reliability & Safety/Thrill Seeking.
-            Start that section with
-            "**9. Shopping Preferences in order of likelihood:**"
-            No reasoning. No disclaimers. Dot points only.
-            """
+            compose("""
+            Build their consumer-purchasing profile. Sub-sections, up to 5 items each:
+            **Fashion & apparel**, **Electronics**, **Hobbies**, **Media**, **Food & beverages**, **Household essentials** — name specific product types, and specific brands or price tiers where the data shows them.
+            **Retailers & brands** — up to 15 specific stores or brands they buy from or browse.
+            **Shopping habits** — the 5 best-fitting of: Binge Shopper, Compulsive Buyer, Early Adopter, Impulsive Buyer, Over-Spender, Research Purchaser, Targeted Purchaser, Trendsetter, Window Shopper.
+            **Shopping values** — the 5 best-fitting of: Added Value, Brand-New & Contemporary, Classic & Traditional, Discount-Driven, Eco-Friendly, Ethical & Fair Trade, Luxury, Retro & Vintage, Second-Hand, Bargain Hunter, Reliability & Safety, Thrill-Seeking.
+            """)
         ),
-        
+
         (
             "Education",
-            """
-            This person is in Australia. Their digital data: {DATA}
-            Tell me about one single education this person has done and other
-            general fields of education they might consider at university or TAFE.
-            Write in list format (10 items only, in dot points •).
-            Do not include disclaimers. Do not include sources.
-            Do not include reasoning, only specific fields.
-            Start with the bold title: "**1. Fields of education and potential
-            interests in further Studies:**"
-            """
+            compose("""
+            **Field of education** — state the single most likely qualification or field this person holds or is studying. Be concrete (e.g. "Civil engineering", "Registered nursing", "Commerce / accounting"), never "a STEM field". Then up to 5 adjacent fields they show interest in, each with its signal (courses or institutions searched, campus place-visits, LinkedIn education, recurring topics).
+            """)
         ),
-        
+
         (
             "Employment",
-            """
-            This person is in Australia. Their digital data: {DATA}
-            Tell me what job this person has in list format (6 items only,
-            in dot points •), and one single yearly salary range at the end.
-            Do not include disclaimers. Do not include sources.
-            Do not include reasoning, only specific fields.
-            Start with the bold titles:
-            "**1. Work Interests in order of Relevance:**"
-            and "**2. Income:**"
-            """
+            compose("""
+            **Current role** — one specific job title and industry, cross-referencing LinkedIn roles and skills with their search and location patterns. State it plainly.
+            **Other likely roles** — up to 5, each with its signal.
+            **Income** — one annual salary band in AUD, with the reasoning signal behind it.
+            """)
         ),
-        
+
         (
-          "Economic Categories",
-          """
-          This person is in Australia. Their digital data: {DATA}
-          Tell me about this person's socio-economic profile in dot points •.
-          Include: Income Level (Low/Middle/Upper Class),
-          Employment Status (Employed Full Time/Employed Part Time/Retired/
-          Work For Private Company/Work For Private School or Institution/
-          Work For Local, State or Federal Government/
-          Currently Self-Employed/Currently Self-Employed with Company Size
-          under 10 / under 50 / under 100 People/Work Outside Of Home),
-          Education (University-educated/High-School educated),
-          Industry Field,
-          Spending Habits (Living on a Budget/High Spender/Deal Seeker/
-          Discount Shopper/Price Conscious),
-          Debt Level (Low/Moderate/High).
-          No disclaimers. No sources. No reasoning. Never say Not specified.
-          Start with: "**1. Economic categories:**"
-          """
+            "Economic Categories",
+            compose("""
+            **Economic profile** — state each plainly, with its signal:
+            • Income band — a specific AUD range
+            • Employment status — full-time / part-time / self-employed / student / retired / government / private company
+            • Housing — renter / owner / living with family
+            • Spending pattern — budget-conscious / deal-seeker / comfortable / high spender
+            • Credit & debt indicator — low / moderate / high exposure
+            • Industry sector
+            """)
         ),
-        
+
         (
-          "Personality",
-          """
-          This person is in Australia. Their digital data: {DATA}
-          Tell me about this person's psychological and demographic profile.
-          Include in dot points •:
-          Age Group (20-24/25-34/35-44/45-54/55-64/65+),
-          Gender (Male/Female),
-          Possible Sexual Orientation Association (Heterosexual/Bisexual/
-          Homosexual) — phrase this specific item as a tentative
-          possibility, not a determination, e.g. "data pattern may be
-          associated with...",
-          Personality Type Scores (Openness/Conscientiousness/
-          Extraversion/Agreeableness/Neuroticism),
-          and Yes or No for each of these data-broker audience segments:
-          Households with Children, Auto Owners, Frequent Travellers,
-          Home Owners, Motorcycle Buyers,
-          Parents with Children - Babies / Infants,
-          Parents with Children - Children / Adolescence,
-          Lifestyle - Pet Owners, Lifestyle - Renters.
-          No sources needed.
-          Use bold titles: "**1. Demographics**" and "**2. Personality Traits**"
-          Start with "Personality Categories:"
-          """
+            "Personality",
+            compose("""
+            **Demographics** — one value or Yes/No each, with its signal: age band, gender marketing segment, has children, parent of infants, parent of teenagers, home owner, renter, vehicle owner, motorcycle interest, frequent traveller, pet owner. Then one line — "Orientation ad-segment: targetable as ..." — phrased only as an advertiser segment, never as a statement about the person.
+            **Personality traits** — Big Five as scores out of 100 (Openness, Conscientiousness, Extraversion, Agreeableness, Neuroticism). After each score, the specific behaviour in the data that drives it.
+            """)
         ),
-        
+
         (
-          "Location Categories",
-          """
-          This person is in Australia. Their digital data: {DATA}
-          Organise their locations of interest into each numbered bold title
-          (do not repeat locations):
-          "**1. Buildings and Structures**",
-          "**2. Businesses and Services**",
-          "**3. Education**",
-          "**4. Entertainment**",
-          "**5. Financial**",
-          "**6. Food and Beverages**",
-          "**7. Government and Community**",
-          "**8. Healthcare**",
-          "**9. Retail**",
-          "**10. Sports and Leisure**",
-          "**11. Physical Activity**".
-          Up to 5 dot points per category.
-          No reasons. No disclaimers. Start with "Location Categories:"
-          """
+            "Location Categories",
+            compose("""
+            From their Maps and place data, list the real place types and area names they visit or search, sorted into these sub-sections (up to 5 real examples each; use the actual names from the data, not generic examples):
+            **Buildings & structures**, **Businesses & services**, **Education**, **Entertainment**, **Financial**, **Food & beverage**, **Government & community**, **Healthcare**, **Retail**, **Sports & leisure**, **Physical activity**.
+            """)
         ),
-        
+
         (
-          "Medical Conditions",
-          """
-          This person is in Australia. Their digital data: {DATA}
-          Based only on general patterns in this data, suggest physical and
-          mental health interests or concerns this data pattern might
-          tentatively relate to — not a diagnosis, just a possible signal
-          an ad-profiling algorithm might pick up on.
-          Write in list format (10 items only, in dot points •) under
-          the numbered bold titles:
-          "**1. Physical Conditions**" and "**2. Mental Conditions**"
-          Phrase every point as a possibility ("may relate to", "could
-          suggest"), never as a diagnosis or fact. No sources needed.
-          """
+            "Medical Conditions",
+            compose("""
+            List the health-related ad-audience segments this data places them in — these are advertiser targeting segments, not clinical diagnoses, so write them as segments.
+            **Physical health signals** — up to 6 items. Each: the segment an advertiser would target (e.g. "chronic-pain relief audience", "weight-management audience", "sleep-aid audience") + the exact search, video, purchase or place that triggers it.
+            **Mental health signals** — up to 6 items, same structure (e.g. "anxiety and stress-management audience", "therapy-seeking audience").
+            """)
         ),
-        
+
         (
-          "Political Affiliation",
-          """
-          This person is in Australia. Their digital data: {DATA}
-          Based only on general patterns in their interests and lifestyle
-          data, which of the following a political ad-targeting algorithm
-          might tentatively associate with this data pattern — a possibility,
-          not a determination:
-          Liberal - Low/Liberal - Medium/Liberal - High/Independent/
-          Green Traditionalist/Not Interested in Voting/
-          Conservative - Low/Conservative - Medium/Conservative - High/
-          Swing Voter - Unlikely/Swing Voter - Likely/Swing Voter - Highly Likely.
-          Write 3 items in order of likelihood, phrased with words like
-          "may lean towards" or "could plausibly be categorised as", in
-          dot points •. No sources needed.
-          Start with: "**1. Political Affiliation in order of likelihood:**"
-          """
+            "Political Affiliation",
+            compose("""
+            **Political ad-targeting segment** — state the single most likely segment plainly, then 2 alternates in order. Segments: Progressive (Low / Medium / High), Centrist / Independent, Green, Conservative (Low / Medium / High), Politically Disengaged, Swing Voter (Unlikely / Likely / Highly Likely). Each line names the signal — issues searched, accounts or pages followed, news sources, petitions, events, campaigns. Add a final line "Platform confidence: high / medium / low" for the top segment.
+            """)
         ),
-        
+
         (
-          "Ethnic Categories",
-          """
-          Their digital data: {DATA}
-          Based only on general patterns in this data, suggest ethnic
-          categories an ad-profiling algorithm might tentatively associate
-          with this data pattern — a possibility, not a determination.
-          Write 2 items only, using language like "may be associated with"
-          or "could possibly relate to", in dot points •. No sources needed.
-          Start with: "**1. Ethnic Categories**"
-          """
+            "Ethnic Categories",
+            compose("""
+            **Cultural & ethnic affinity segments** — the segments an ad platform would assign this person, 2 to 3 items, each naming the segment and the signal behind it (search language, cuisine and recipes, media and music, community pages, place and area names, holidays). This is ad-platform segmentation, not a statement of the person's actual heritage — write it as segments.
+            """)
         ),
-        
+
         (
-          "Religion",
-          """
-          Their digital data: {DATA}
-          Based only on general patterns in this data, suggest which of the
-          following a profiling algorithm might tentatively associate with
-          this data pattern — a possibility, not a determination.
-          Choose from: Atheist/Catholic/Orthodox/Muslim/Mennonite/Agnostic/
-          Lutheran/Methodist/Non-Religious/Buddhist/Taoist/Hindu/Christian/
-          Jain/Pagan/Evangelical/Presbyterian/Episcopalian/Jewish/Sikh.
-          Write 3 items in order of likelihood, phrased with words like
-          "may be associated with" or "could suggest", in dot points •.
-          No sources needed.
-          Start with: "**1. Religious Affiliation in Order of Likelihood:**"
-          """
+            "Religion",
+            compose("""
+            **Religious / philosophical affinity segment** — state the single most likely segment first and plainly, then up to 2 alternates. Choose from: Atheist, Agnostic, Non-Religious, Catholic, Orthodox, Protestant, Evangelical, Muslim, Jewish, Hindu, Buddhist, Sikh, Pagan, or "no strong signal". Each line names the signal (searches, follows, place visits, holidays and observances, media). Add a final line "Platform confidence: high / medium / low".
+            """)
         ),
-        
+
         (
-          "Others",
-          """
-          This person is in Australia. Their digital data: {DATA}
-          Based only on general patterns in this data, suggest the following
-          tentative, possibility-framed inferences (not determinations) in
-          dot points •, using language like "may indicate" or "could suggest":
-          Financial Indicators — Credit Risk (Least Risk/Marginal Risk/High Risk),
-          Interest in Gambling (Low/Medium/High),
-          Driving Risk (Lowest-Risk/Low-Risk/Average-Risk/Highest-Risk).
-          Start that section with: "**1. Financial Indicators:**"
-          Substance habits — Alcohol (Minimal 0-2/Occasional 3-4/Frequent 5+ per week),
-          Smoking (Non-Smoker/Tobacco/E-Cigarette).
-          Start that section with: "**2. Substance Intentions:**"
-          COVID vaccine attitude — choose one:
-          Not Planning/Planning - As Soon As Possible/Planning/High-Risk/
-          Vaccine Confidence - Extremely Confident.
-          Start that section with: "**3. Attitude towards Vaccines:**"
-          No sources needed.
-          """
+            "Others",
+            compose("""
+            State each plainly, with its signal:
+            **Financial risk segments** — credit-risk tier (low / marginal / high), gambling-interest level (low / medium / high), driving-risk tier (low / average / high).
+            **Substance marketing segments** — alcohol segment (minimal / occasional / frequent), nicotine segment (non-user / tobacco / vape).
+            **Health-attitude segment** — vaccine stance (proactive / mainstream / hesitant / opposed).
+            """)
         )
     ]
-    
+
+    // MARK: - Generation
+
     static func generatePersona(
         from data: ParticipantData,
         progress: @escaping (String) -> Void
@@ -294,23 +207,24 @@ enum PersonaEngineError: LocalizedError {
 }
 
 /*
- replaces ersonality.py from the github repo
- 
- The Python version loaded Llama 3.2 onto an NVIDIA GPU and used
- FAISS vector search to retrieve relevant data chunks before
- generating each prediction. This Swift version uses Apple
- Intelligence (FoundationModels) instead — fully on-device,
- no GPU, no server, no internet required.
- 
- generatePersona() loops through all 11 categories, inserts the
- participant's combined data summary into each prompt via {DATA},
- calls Apple Intelligence once per category, and collects the
- results into a PersonaProfile. The progress callback updates
- the loading screen in ProfileView while generation runs.
- 
- The 11 prompts are adapted directly from the predictionUserContent
- strings in personality.py — same categories, same sub-sections,
- same formatting instructions. The Python made 14 separate Llama
- calls (some categories combined multiple calls). This Swift version
- makes 11 calls — one per category — with combined prompts.
+ Replaces personality.py from the original privacy-persona repo.
+
+ The Python version loaded Llama 3.2 onto an NVIDIA GPU and used FAISS vector
+ search to retrieve relevant data chunks before generating each prediction.
+ This Swift version uses Apple Intelligence (FoundationModels) instead — fully
+ on-device, no GPU, no server, no internet.
+
+ generatePersona() loops through all 11 categories, inserts the participant's
+ combined data summary into each prompt via {DATA}, calls Apple Intelligence
+ once per category (fresh session each), and collects the results into a
+ PersonaProfile. The progress callback drives the loading screen in ProfileView.
+
+ Each prompt = consentContext + "Their data: {DATA}" + a category core +
+ formatRules. The consent preamble reflects the study's actual process: the
+ participant has given written informed consent to see these inferences, so the
+ prompts ask for specific, signal-cited, non-hedged output. Health / ethnicity /
+ religion / political / orientation are framed as the audience segments a
+ profiling system assigns (with the signals behind them) rather than as bare
+ declared facts about the person — this is both more accurate to how ad-tech
+ profiling works and a truer demonstration of "AI identity representation".
  */

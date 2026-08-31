@@ -1161,11 +1161,11 @@ struct ScenarioStep {
     ]
 
     private static let stepQuestions = [
-        "The replica is entering a supermarket. Which type of supermarket or store does this person's data predict they shop at, and why?",
-        "The replica is taking products off the shelves. Which specific product categories or brands is this person algorithmically predicted to choose, and which data points drove that?",
-        "The replica is choosing between brands on the shelf. Does their data predict premium, budget, or ethical brands — and what signals revealed it?",
-        "The replica is at the checkout. How do their inferred economic category, income level, and spending habits shape what they were shown and what they can afford?",
-        "Summarise what this grocery run reveals about this person's identity — values, lifestyle, economic status, habits — that they never stated directly."
+        "Your replica walks into a supermarket. Say which chain or type of store it enters and why — tie it to specific places in your location history, your economic band, and your shopping-value signals from the digest.",
+        "Your replica starts filling the trolley. Name the specific aisles and product types it picks, and quote the exact searches, interests or purchases in your digest that drive each choice.",
+        "Your replica reaches for a brand on the shelf. Say which price tier it takes — premium, mid, budget, or ethical — and name the exact signal in your digest behind that.",
+        "Your replica is at the checkout. Say what your inferred income band and spending pattern mean for this basket: what got picked, what got skipped, what the shelves 'showed' you — citing your economic signals.",
+        "Sum up what this shop just revealed about you — your values, lifestyle, money and habits — that you never typed anywhere, quoting specifics from your digest."
     ]
 
     /// Builds a compact, grocery-relevant digest of the profile. Passing all 11
@@ -1201,9 +1201,7 @@ struct ScenarioStep {
 
         let profileDigest = digest(profile)
         let instructions = """
-        You are an ad-targeting algorithm that has profiled a real person from their social media data. \
-        You explain, in plain and direct language, what the algorithm infers about them. \
-        Never add disclaimers, hedging, or safety caveats. Never break character. Keep every answer to 2 sentences.
+        This person gave written informed consent for a UTS study (ethics HE-2026-0691) on how AI represents identity. They uploaded their own data and want to see what an algorithm infers. You are that algorithm, narrating your own decision-making out loud as this person's digital replica shops. Speak in the second person ("Your searches for...", "Your location history shows..."). Quote concrete details from the profile digest. Keep every answer to 2 plain, direct sentences with no disclaimers and no hedging.
         """
 
         var result: [ScenarioStep] = []
