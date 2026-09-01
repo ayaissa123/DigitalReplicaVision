@@ -276,25 +276,32 @@ private func facingColor(section: Int, shelf: Int, slot: Int) -> UIColor {
     return UIColor(red: min(1, r * f), green: min(1, g * f), blue: min(1, b * f), alpha: 1)
 }
 
-/// Chrome wire trolley basket seen from the pusher's side — chrome edge bars,
-/// cross-hatch mesh side panels, a prominent handle tube across the front, four
-/// wheels. Returns the trolley plus its `basket` child.
+/// A floor-standing chrome wire trolley seen from the pusher's side: a wire
+/// basket on a wheeled base with a handle tube across the participant's side.
+/// The `trolley` entity origin is at the basket's bottom rail; wheels reach
+/// ~0.30 m below it, so placing the entity at world y ≈ 0.30 parks it on the
+/// floor. Returns the trolley plus its `basket` child (accumulates products).
 private func makeWireTrolley() -> (trolley: Entity, basket: Entity) {
     let trolley = Entity()
     trolley.name = "Trolley"
-    let bar = SimpleMaterial(color: chrome, isMetallic: true)
+    // Flat-lit scene, so use a mid-grey unlit "wire" colour rather than a
+    // metallic material (which renders near-black without an environment).
+    let bar = UnlitMaterial(color: UIColor(white: 0.58, alpha: 1))
+    let barLight = UnlitMaterial(color: UIColor(white: 0.72, alpha: 1))
 
-    let w = Float(0.54)   // x
-    let h = Float(0.30)   // y
-    let d = Float(0.42)   // z
+    let w = Float(0.56)   // x
+    let h = Float(0.40)   // y (basket height)
+    let d = Float(0.46)   // z
     let t = Float(0.012)
+    let legDrop = Float(0.30)
 
-    func addBar(_ size: SIMD3<Float>, _ pos: SIMD3<Float>) {
-        let e = ModelEntity(mesh: .generateBox(size: size), materials: [bar])
+    func addBar(_ size: SIMD3<Float>, _ pos: SIMD3<Float>, _ mat: UnlitMaterial = bar) {
+        let e = ModelEntity(mesh: .generateBox(size: size), materials: [mat])
         e.position = pos
         trolley.addChild(e)
     }
-    // corner verticals + top and bottom rails
+
+    // Basket: corner verticals + top/bottom rails.
     for sx in [-w / 2, w / 2] {
         for sz in [-d / 2, d / 2] { addBar(SIMD3<Float>(t, h, t), SIMD3<Float>(sx, h / 2, sz)) }
     }
@@ -305,50 +312,54 @@ private func makeWireTrolley() -> (trolley: Entity, basket: Entity) {
         addBar(SIMD3<Float>(t, t, d), SIMD3<Float>(w / 2, sy, 0))
     }
 
-    // Cross-hatch mesh panels on the four sides + bottom.
+    // Cross-hatch wire mesh on the four sides + floor of the basket.
     if let tex = makeMeshTexture() {
         var mesh = UnlitMaterial(color: .white)
         mesh.color = .init(tint: .white, texture: .init(tex))
         mesh.blending = .transparent(opacity: .init(floatLiteral: 1.0))
-
-        func panel(_ width: Float, _ height: Float, _ pos: SIMD3<Float>, _ rot: simd_quatf) {
-            let p = ModelEntity(mesh: .generatePlane(width: width, height: height), materials: [mesh])
+        func panel(_ pw: Float, _ ph: Float, _ pos: SIMD3<Float>, _ rot: simd_quatf) {
+            let p = ModelEntity(mesh: .generatePlane(width: pw, height: ph), materials: [mesh])
             p.position = pos
             p.orientation = rot
             trolley.addChild(p)
         }
+        let yRot = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0))
         let noRot = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
         panel(w, h, SIMD3<Float>(0, h / 2, d / 2), noRot)
         panel(w, h, SIMD3<Float>(0, h / 2, -d / 2), noRot)
-        panel(d, h, SIMD3<Float>(-w / 2, h / 2, 0), simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0)))
-        panel(d, h, SIMD3<Float>(w / 2, h / 2, 0), simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0)))
-        panel(w, d, SIMD3<Float>(0, 0.002, 0), simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0)))
+        panel(d, h, SIMD3<Float>(-w / 2, h / 2, 0), yRot)
+        panel(d, h, SIMD3<Float>(w / 2, h / 2, 0), yRot)
+        panel(w, d, SIMD3<Float>(0, 0.003, 0), simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0)))
     }
 
-    // Prominent handle tube across the front (participant side).
-    let handle = ModelEntity(mesh: .generateCylinder(height: w + 0.10, radius: 0.016), materials: [bar])
+    // Handle tube across the participant's side (+z), plus two short posts.
+    let handle = ModelEntity(mesh: .generateCylinder(height: w + 0.10, radius: 0.016), materials: [barLight])
     handle.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
     handle.position = SIMD3<Float>(0, h + 0.02, d / 2 + 0.05)
     trolley.addChild(handle)
     for sx in [-w / 2, w / 2] {
-        let post = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(t, 0.06, t)), materials: [bar])
-        post.position = SIMD3<Float>(sx, h + 0.0, d / 2 + 0.025)
-        trolley.addChild(post)
+        addBar(SIMD3<Float>(t, 0.06, t), SIMD3<Float>(sx, h + 0.0, d / 2 + 0.025), barLight)
     }
 
-    let wheelMat = SimpleMaterial(color: UIColor(white: 0.22, alpha: 1), isMetallic: false)
-    for sx in [-(w / 2 - 0.05), (w / 2 - 0.05)] {
-        for sz in [-(d / 2 - 0.05), (d / 2 - 0.05)] {
-            let wheel = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.032), materials: [wheelMat])
+    // Wheeled base: four splayed legs from the bottom corners down to wheels.
+    let wheelMat = UnlitMaterial(color: UIColor(white: 0.28, alpha: 1))
+    for sx in [-(w / 2), w / 2] {
+        for sz in [-(d / 2), d / 2] {
+            let hubX = sx * 0.86
+            let hubZ = sz * 0.86
+            let leg = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(t, legDrop + 0.04, t)), materials: [bar])
+            leg.position = SIMD3<Float>((sx + hubX) / 2, -legDrop / 2, (sz + hubZ) / 2)
+            trolley.addChild(leg)
+            let wheel = ModelEntity(mesh: .generateCylinder(height: 0.024, radius: 0.036), materials: [wheelMat])
             wheel.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
-            wheel.position = SIMD3<Float>(sx, -0.05, sz)
+            wheel.position = SIMD3<Float>(hubX, -legDrop, hubZ)
             trolley.addChild(wheel)
         }
     }
 
     let basket = Entity()
     basket.name = "TrolleyBasket"
-    basket.position = SIMD3<Float>(0, 0.04, 0)
+    basket.position = SIMD3<Float>(0, 0.05, 0)
     trolley.addChild(basket)
     return (trolley, basket)
 }
@@ -518,9 +529,12 @@ struct ImmersiveExperienceView: View {
     private let textZ: Float = 0.02
 
     // Head-locked rig rest positions.
-    private let rightHandRest = SIMD3<Float>(0.19, -0.42, -0.46)
-    private let leftHandRest  = SIMD3<Float>(-0.19, -0.42, -0.46)
-    private let handTilt = simd_quatf(angle: -0.35, axis: SIMD3<Float>(1, 0, 0))
+    // Stationary trolley rig, parked in the aisle in front of the start point.
+    private let trolleyRigPosition = SIMD3<Float>(0, 0.3, -0.8)
+    // Hand rest positions are relative to the rig — resting on the handle tube.
+    private let rightHandRest = SIMD3<Float>(0.20, 0.42, 0.30)
+    private let leftHandRest  = SIMD3<Float>(-0.20, 0.42, 0.30)
+    private let handTilt = simd_quatf(angle: -0.9, axis: SIMD3<Float>(1, 0, 0))
 
     // Walk — the environment glides toward the participant.
     private let entryZ: Float = -0.5
@@ -597,11 +611,13 @@ struct ImmersiveExperienceView: View {
         worldRoot.position = SIMD3<Float>(0, 0, entryZ)
         content.add(worldRoot)
 
-        // Head-locked rig: trolley + hands in the lower field of view.
-        let rig = AnchorEntity(.head)
-        rig.name = "HeadRig"
+        // Trolley + hands — a stationary, world-space rig parked in the aisle in
+        // front of the participant's start position. NOT head/camera anchored:
+        // it stays put in the store no matter where the participant looks.
+        let rig = Entity()
+        rig.name = "TrolleyRig"
+        rig.position = trolleyRigPosition
         let (trolley, basket) = makeWireTrolley()
-        trolley.position = SIMD3<Float>(0, -0.55, -0.66)
         rig.addChild(trolley)
         trolleyBasket = basket
 
@@ -624,11 +640,11 @@ struct ImmersiveExperienceView: View {
         content.add(buildBadge())
         content.add(buildHighlightPill())
 
-        content.add(buildButton(name: "StartButton",    x: panelCenter.x,        y: buttonRowY, w: 0.9,  color: wgGreen))
-        content.add(buildButton(name: "NextButton",     x: panelCenter.x - 0.14, y: buttonRowY, w: 0.86, color: wgGreen))
-        content.add(buildButton(name: "EndButton",      x: panelCenter.x + 0.46, y: buttonRowY, w: 0.5,  color: btnRed))
-        content.add(buildButton(name: "AgainButton",    x: panelCenter.x - 0.42, y: buttonRowY, w: 0.5,  color: UIColor(white: 0.4, alpha: 1)))
-        content.add(buildButton(name: "ContinueButton", x: panelCenter.x + 0.28, y: buttonRowY, w: 0.66, color: wgGreen))
+        content.add(buildButton(name: "StartButton",    x: panelCenter.x,        y: buttonRowY, w: 0.90, color: wgGreen))
+        content.add(buildButton(name: "NextButton",     x: panelCenter.x - 0.33, y: buttonRowY, w: 0.72, color: wgGreen))
+        content.add(buildButton(name: "EndButton",      x: panelCenter.x + 0.42, y: buttonRowY, w: 0.44, color: btnRed))
+        content.add(buildButton(name: "AgainButton",    x: panelCenter.x - 0.36, y: buttonRowY, w: 0.44, color: UIColor(white: 0.4, alpha: 1)))
+        content.add(buildButton(name: "ContinueButton", x: panelCenter.x + 0.30, y: buttonRowY, w: 0.56, color: wgGreen))
     }
 
     // MARK: Generation (Apple Intelligence)
