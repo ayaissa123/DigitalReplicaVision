@@ -117,26 +117,34 @@ struct ScenarioCard: View {
 // MARK: - Mockup palette (Vision Pro Supermarket)
 
 private let wgGreen      = UIColor(red: 0.0,   green: 0.51,  blue: 0.28,  alpha: 1.0)   // #008248
-private let wgGreenDark  = UIColor(red: 0.0,   green: 0.443, blue: 0.247, alpha: 1.0)   // #00713f
 private let btnRed       = UIColor(red: 0.812, green: 0.278, blue: 0.216, alpha: 1.0)   // #cf4737
-private let ambientGrey  = UIColor(red: 0.914, green: 0.937, blue: 0.929, alpha: 1.0)   // #e9efed
-private let shelfGrey    = UIColor(red: 0.875, green: 0.894, blue: 0.878, alpha: 1.0)   // #dfe4e0
-private let shelfEdge    = UIColor(red: 0.725, green: 0.761, blue: 0.737, alpha: 1.0)   // #b9c2bc
-private let floorLight   = UIColor(red: 0.973, green: 0.976, blue: 0.969, alpha: 1.0)   // #f8f9f7
-private let floorMid     = UIColor(red: 0.941, green: 0.949, blue: 0.933, alpha: 1.0)   // #f0f2ee
-private let boardWhite   = UIColor(red: 0.97,  green: 0.97,  blue: 0.97,  alpha: 1.0)
+// The mockup aisle is near-white and airy — a flat, brightly-lit illustration.
+private let aisleWhite   = UIColor(red: 0.965, green: 0.973, blue: 0.965, alpha: 1.0)
+private let ceilingWhite = UIColor(red: 0.980, green: 0.984, blue: 0.980, alpha: 1.0)
+private let floorWhite   = UIColor(red: 0.957, green: 0.965, blue: 0.957, alpha: 1.0)
+private let floorLine     = UIColor(red: 0.870, green: 0.890, blue: 0.878, alpha: 1.0)
+private let shelfFrame   = UIColor(red: 0.928, green: 0.936, blue: 0.928, alpha: 1.0)
+private let boardWhite   = UIColor(red: 0.985, green: 0.985, blue: 0.982, alpha: 1.0)
+private let hazeWhite    = UIColor(red: 0.945, green: 0.957, blue: 0.949, alpha: 1.0)   // #f1f4f2
 private let hlGold       = UIColor(red: 0.957, green: 0.769, blue: 0.188, alpha: 1.0)   // #F4C430
 private let titleInk     = UIColor(red: 0.102, green: 0.102, blue: 0.102, alpha: 1.0)   // #1A1A1A
 private let bodyInk      = UIColor(red: 0.176, green: 0.176, blue: 0.176, alpha: 1.0)   // #2D2D2D
 private let subInk       = UIColor(red: 0.353, green: 0.373, blue: 0.361, alpha: 1.0)   // #5A5F5C
-private let chrome       = UIColor(red: 0.76,  green: 0.80,  blue: 0.83,  alpha: 1.0)
-private let skinTone     = UIColor(red: 0.87,  green: 0.72,  blue: 0.60,  alpha: 1.0)
+private let chrome       = UIColor(red: 0.80,  green: 0.83,  blue: 0.86,  alpha: 1.0)
+private let skinTone     = UIColor(red: 0.93,  green: 0.75,  blue: 0.62,  alpha: 1.0)
 
-/// Varied product colours; no yellow/white so the gold highlight reads clearly.
-private let productPalette: [UIColor] = [
-    .systemRed, .systemOrange, .systemGreen, .systemTeal,
-    .systemBlue, .systemIndigo, .systemPurple, .systemPink,
-    .systemBrown, .systemCyan
+/// Desaturated pastel product hues, one family per shelf section — matches the
+/// mockup's colour-banded aisle (dusty coral, peach, cream, soft blue, pink,
+/// sage, pale gold, lavender).
+private let pastels: [UIColor] = [
+    UIColor(red: 0.91, green: 0.60, blue: 0.56, alpha: 1),
+    UIColor(red: 0.96, green: 0.78, blue: 0.56, alpha: 1),
+    UIColor(red: 0.96, green: 0.94, blue: 0.87, alpha: 1),
+    UIColor(red: 0.60, green: 0.72, blue: 0.86, alpha: 1),
+    UIColor(red: 0.90, green: 0.68, blue: 0.74, alpha: 1),
+    UIColor(red: 0.66, green: 0.80, blue: 0.66, alpha: 1),
+    UIColor(red: 0.95, green: 0.86, blue: 0.55, alpha: 1),
+    UIColor(red: 0.78, green: 0.73, blue: 0.86, alpha: 1)
 ]
 
 /// Trolley-item colours from the mockup's five steps.
@@ -198,44 +206,87 @@ private func clampText(_ s: String, _ n: Int) -> String {
 
 // MARK: - Environment builders
 
-private func makeTiledTexture(columns: Int, rows: Int, light: UIColor, dark: UIColor, grout: UIColor) -> TextureResource? {
-    let cell = 24
-    let width = max(columns, 1) * cell
-    let height = max(rows, 1) * cell
-    guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+private func cgImage(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) -> CGImage? {
+    guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
                               space: CGColorSpaceCreateDeviceRGB(),
                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    for row in 0..<rows {
-        for col in 0..<columns {
-            ctx.setFillColor(((row + col) % 2 == 0 ? light : dark).cgColor)
-            ctx.fill(CGRect(x: col * cell, y: row * cell, width: cell, height: cell))
+    draw(ctx)
+    return ctx.makeImage()
+}
+
+/// Very pale floor tile grid — near-white with faint lines, like the mockup.
+private func makeFloorTexture() -> TextureResource? {
+    guard let cg = cgImage(256, 256, { ctx in
+        ctx.setFillColor(floorWhite.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+        ctx.setStrokeColor(floorLine.cgColor)
+        ctx.setLineWidth(2)
+        for i in 0...4 {
+            let p = CGFloat(i) * 64
+            ctx.move(to: CGPoint(x: p, y: 0)); ctx.addLine(to: CGPoint(x: p, y: 256))
+            ctx.move(to: CGPoint(x: 0, y: p)); ctx.addLine(to: CGPoint(x: 256, y: p))
         }
-    }
-    ctx.setStrokeColor(grout.cgColor)
-    ctx.setLineWidth(1.5)
-    for col in 0...columns {
-        let x = CGFloat(col * cell)
-        ctx.move(to: CGPoint(x: x, y: 0)); ctx.addLine(to: CGPoint(x: x, y: CGFloat(height)))
-    }
-    for row in 0...rows {
-        let y = CGFloat(row * cell)
-        ctx.move(to: CGPoint(x: 0, y: y)); ctx.addLine(to: CGPoint(x: CGFloat(width), y: y))
-    }
-    ctx.strokePath()
-    guard let cg = ctx.makeImage() else { return nil }
+        ctx.strokePath()
+    }) else { return nil }
     return try? TextureResource(image: cg, options: .init(semantic: .color))
 }
 
-/// Wire-frame chrome trolley — thin bars forming the basket, a push handle on
-/// the participant's side, four wheels. Returns the trolley plus its `basket`.
+/// Faint ceiling panel grid.
+private func makeCeilingTexture() -> TextureResource? {
+    guard let cg = cgImage(256, 256, { ctx in
+        ctx.setFillColor(ceilingWhite.cgColor)
+        ctx.fill(CGRect(x: 0, y: 0, width: 256, height: 256))
+        ctx.setStrokeColor(UIColor(white: 0.90, alpha: 1).cgColor)
+        ctx.setLineWidth(1.5)
+        for i in 0...4 {
+            let p = CGFloat(i) * 64
+            ctx.move(to: CGPoint(x: p, y: 0)); ctx.addLine(to: CGPoint(x: p, y: 256))
+            ctx.move(to: CGPoint(x: 0, y: p)); ctx.addLine(to: CGPoint(x: 256, y: p))
+        }
+        ctx.strokePath()
+    }) else { return nil }
+    return try? TextureResource(image: cg, options: .init(semantic: .color))
+}
+
+/// Diagonal cross-hatch on transparent ground — the trolley basket mesh.
+private func makeMeshTexture() -> TextureResource? {
+    let S = 128
+    guard let cg = cgImage(S, S, { ctx in
+        ctx.clear(CGRect(x: 0, y: 0, width: S, height: S))
+        ctx.setStrokeColor(UIColor(white: 0.62, alpha: 0.9).cgColor)
+        ctx.setLineWidth(2.2)
+        let step = 16
+        var x = -S
+        while x < S * 2 {
+            ctx.move(to: CGPoint(x: CGFloat(x), y: 0)); ctx.addLine(to: CGPoint(x: CGFloat(x + S), y: CGFloat(S)))
+            ctx.move(to: CGPoint(x: CGFloat(x + S), y: 0)); ctx.addLine(to: CGPoint(x: CGFloat(x), y: CGFloat(S)))
+            x += step
+        }
+        ctx.strokePath()
+    }) else { return nil }
+    return try? TextureResource(image: cg, options: .init(semantic: .color))
+}
+
+/// Deterministic shade of a section's hue family for facing (shelf, slot).
+private func facingColor(section: Int, shelf: Int, slot: Int) -> UIColor {
+    let base = pastels[section % pastels.count]
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    base.getRed(&r, green: &g, blue: &b, alpha: &a)
+    let f = CGFloat(0.84 + Double((shelf * 3 + slot) % 5) * 0.055)
+    return UIColor(red: min(1, r * f), green: min(1, g * f), blue: min(1, b * f), alpha: 1)
+}
+
+/// Chrome wire trolley basket seen from the pusher's side — chrome edge bars,
+/// cross-hatch mesh side panels, a prominent handle tube across the front, four
+/// wheels. Returns the trolley plus its `basket` child.
 private func makeWireTrolley() -> (trolley: Entity, basket: Entity) {
     let trolley = Entity()
     trolley.name = "Trolley"
     let bar = SimpleMaterial(color: chrome, isMetallic: true)
 
-    let w = Float(0.52)   // x
-    let h = Float(0.32)   // y
-    let d = Float(0.40)   // z
+    let w = Float(0.54)   // x
+    let h = Float(0.30)   // y
+    let d = Float(0.42)   // z
     let t = Float(0.012)
 
     func addBar(_ size: SIMD3<Float>, _ pos: SIMD3<Float>) {
@@ -243,6 +294,7 @@ private func makeWireTrolley() -> (trolley: Entity, basket: Entity) {
         e.position = pos
         trolley.addChild(e)
     }
+    // corner verticals + top and bottom rails
     for sx in [-w / 2, w / 2] {
         for sz in [-d / 2, d / 2] { addBar(SIMD3<Float>(t, h, t), SIMD3<Float>(sx, h / 2, sz)) }
     }
@@ -252,27 +304,44 @@ private func makeWireTrolley() -> (trolley: Entity, basket: Entity) {
         addBar(SIMD3<Float>(t, t, d), SIMD3<Float>(-w / 2, sy, 0))
         addBar(SIMD3<Float>(t, t, d), SIMD3<Float>(w / 2, sy, 0))
     }
-    // A few vertical mesh bars on the front face for the wire look.
-    for i in 1..<5 {
-        let x = -w / 2 + w * Float(i) / 5
-        addBar(SIMD3<Float>(t * 0.7, h, t * 0.7), SIMD3<Float>(x, h / 2, d / 2))
+
+    // Cross-hatch mesh panels on the four sides + bottom.
+    if let tex = makeMeshTexture() {
+        var mesh = UnlitMaterial(color: .white)
+        mesh.color = .init(tint: .white, texture: .init(tex))
+        mesh.blending = .transparent(opacity: .init(floatLiteral: 1.0))
+
+        func panel(_ width: Float, _ height: Float, _ pos: SIMD3<Float>, _ rot: simd_quatf) {
+            let p = ModelEntity(mesh: .generatePlane(width: width, height: height), materials: [mesh])
+            p.position = pos
+            p.orientation = rot
+            trolley.addChild(p)
+        }
+        let noRot = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+        panel(w, h, SIMD3<Float>(0, h / 2, d / 2), noRot)
+        panel(w, h, SIMD3<Float>(0, h / 2, -d / 2), noRot)
+        panel(d, h, SIMD3<Float>(-w / 2, h / 2, 0), simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0)))
+        panel(d, h, SIMD3<Float>(w / 2, h / 2, 0), simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0)))
+        panel(w, d, SIMD3<Float>(0, 0.002, 0), simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0)))
     }
 
-    let handle = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(w + 0.06, t * 1.8, t * 1.8)), materials: [bar])
-    handle.position = SIMD3<Float>(0, h + 0.03, d / 2 + 0.06)
+    // Prominent handle tube across the front (participant side).
+    let handle = ModelEntity(mesh: .generateCylinder(height: w + 0.10, radius: 0.016), materials: [bar])
+    handle.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
+    handle.position = SIMD3<Float>(0, h + 0.02, d / 2 + 0.05)
     trolley.addChild(handle)
     for sx in [-w / 2, w / 2] {
-        let post = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(t, 0.09, t)), materials: [bar])
-        post.position = SIMD3<Float>(sx, h + 0.015, d / 2 + 0.03)
+        let post = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(t, 0.06, t)), materials: [bar])
+        post.position = SIMD3<Float>(sx, h + 0.0, d / 2 + 0.025)
         trolley.addChild(post)
     }
 
-    let wheelMat = SimpleMaterial(color: UIColor(white: 0.2, alpha: 1), isMetallic: false)
+    let wheelMat = SimpleMaterial(color: UIColor(white: 0.22, alpha: 1), isMetallic: false)
     for sx in [-(w / 2 - 0.05), (w / 2 - 0.05)] {
         for sz in [-(d / 2 - 0.05), (d / 2 - 0.05)] {
             let wheel = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.032), materials: [wheelMat])
             wheel.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
-            wheel.position = SIMD3<Float>(sx, -0.032, sz)
+            wheel.position = SIMD3<Float>(sx, -0.05, sz)
             trolley.addChild(wheel)
         }
     }
@@ -346,74 +415,66 @@ private func makeCheckout(at position: SIMD3<Float>) -> Entity {
     let counter = Entity()
     counter.name = "Checkout"
     let body = ModelEntity(mesh: .generateBox(width: 2.2, height: 0.95, depth: 0.7, cornerRadius: 0.02),
-                           materials: [SimpleMaterial(color: shelfGrey, isMetallic: false)])
+                           materials: [UnlitMaterial(color: UIColor(white: 0.92, alpha: 1))])
     body.position = SIMD3<Float>(0, 0.475, 0)
     counter.addChild(body)
-    let belt = ModelEntity(mesh: .generateBox(width: 1.4, height: 0.05, depth: 0.5),
-                           materials: [SimpleMaterial(color: UIColor(white: 0.35, alpha: 1), isMetallic: false)])
-    belt.position = SIMD3<Float>(-0.3, 0.98, 0)
-    counter.addChild(belt)
     counter.position = position
     return counter
 }
 
-/// One shelving unit — light frame, 5 boards + price rails, 4 varied products
-/// per level. Named "ShelfSection_<side>_<row>"; products are "Product_<idx>".
+/// One shelving unit, built to the mockup: a light frame, five white boards,
+/// and a dense wall of upright pastel "facings" in this section's hue family,
+/// plus a green endcap along the top front edge. Named
+/// "ShelfSection_<side>_<row>"; every facing is a child named "Facing".
 private func makeShelfSection(side: String, row: Int, xSide: Float, z: Float) -> Entity {
     let section = Entity()
     section.name = "ShelfSection_\(side)_\(row)"
+    let hue = row + (side == "Right" ? 4 : 0)
 
-    let frameDepth = Float(1.1)     // toward the aisle
-    let frameHeight = Float(2.2)
-    let unitWidth = Float(1.7)      // along z
+    let depth = Float(1.05)        // toward the aisle
+    let height = Float(2.2)
+    let unitW = Float(1.7)         // along z
     let facing: Float = xSide < 0 ? 1 : -1
-    let boardX = facing * (frameDepth / 2 - 0.03)
+    let faceX = facing * (depth / 2 - 0.02)
 
-    let frame = ModelEntity(mesh: .generateBox(width: frameDepth, height: frameHeight, depth: unitWidth - 0.03, cornerRadius: 0.015),
-                            materials: [SimpleMaterial(color: shelfGrey, isMetallic: false)])
-    frame.position = SIMD3<Float>(0, frameHeight / 2, 0)
+    let frame = ModelEntity(mesh: .generateBox(width: depth, height: height, depth: unitW, cornerRadius: 0.01),
+                            materials: [UnlitMaterial(color: shelfFrame)])
+    frame.position = SIMD3<Float>(0, height / 2, 0)
     section.addChild(frame)
 
-    let edge = ModelEntity(mesh: .generateBox(width: 0.02, height: frameHeight, depth: unitWidth - 0.03),
-                           materials: [SimpleMaterial(color: shelfEdge, isMetallic: false)])
-    edge.position = SIMD3<Float>(boardX + facing * 0.02, frameHeight / 2, 0)
-    section.addChild(edge)
+    let shelfCount = 5
+    let shelfGap = height / Float(shelfCount)
+    let facingsPerShelf = 8
+    let span = unitW - 0.14
+    let slotW = span / Float(facingsPerShelf)
 
-    let levelSpacing = frameHeight / 5
-    let productsPerLevel = 4
-    let span = unitWidth - 0.24
-    let stepZ = span / Float(productsPerLevel)
+    for level in 0..<shelfCount {
+        let y = 0.16 + Float(level) * shelfGap
 
-    for level in 0..<5 {
-        let boardY = 0.22 + Float(level) * levelSpacing
-        let board = ModelEntity(mesh: .generateBox(width: frameDepth - 0.05, height: 0.022, depth: unitWidth - 0.06, cornerRadius: 0.004),
-                                materials: [SimpleMaterial(color: boardWhite, isMetallic: false)])
-        board.position = SIMD3<Float>(0, boardY, 0)
+        let board = ModelEntity(mesh: .generateBox(width: depth - 0.02, height: 0.03, depth: unitW - 0.04, cornerRadius: 0.003),
+                                materials: [UnlitMaterial(color: boardWhite)])
+        board.position = SIMD3<Float>(0, y, 0)
         section.addChild(board)
 
-        let rail = ModelEntity(mesh: .generateBox(width: 0.008, height: 0.036, depth: unitWidth - 0.12, cornerRadius: 0.003),
-                               materials: [SimpleMaterial(color: .white, isMetallic: false)])
-        rail.position = SIMD3<Float>(boardX + facing * 0.03, boardY - 0.028, 0)
-        section.addChild(rail)
-
-        for slot in 0..<productsPerLevel {
-            let shape = (level + slot) % 3
-            let colorIndex = (row * 7 + level * 3 + slot * 2) % productPalette.count
-            let mesh: MeshResource
-            let ph: Float
-            let clearance: Float
-            switch shape {
-            case 0: ph = 0.16; clearance = 0.06; mesh = .generateBox(width: 0.11, height: ph, depth: 0.08, cornerRadius: 0.006)
-            case 1: ph = 0.22; clearance = 0.034; mesh = .generateCylinder(height: ph, radius: 0.034)
-            default: ph = 0.12; clearance = 0.048; mesh = .generateCylinder(height: ph, radius: 0.048)
-            }
-            let product = ModelEntity(mesh: mesh, materials: [SimpleMaterial(color: productPalette[colorIndex], isMetallic: false)])
-            product.name = "Product_\(colorIndex)"
-            let slotZ = -span / 2 + stepZ * (Float(slot) + 0.5)
-            product.position = SIMD3<Float>(boardX + facing * (clearance + 0.04), boardY + 0.011 + ph / 2, slotZ)
-            section.addChild(product)
+        for slot in 0..<facingsPerShelf {
+            let fh = shelfGap * (0.62 + Float((level + slot) % 3) * 0.11)
+            let box = ModelEntity(
+                mesh: .generateBox(width: 0.05, height: fh, depth: slotW * 0.9, cornerRadius: 0.004),
+                materials: [UnlitMaterial(color: facingColor(section: hue, shelf: level, slot: slot))]
+            )
+            box.name = "Facing"
+            let zpos = -span / 2 + slotW * (Float(slot) + 0.5)
+            box.position = SIMD3<Float>(faceX + facing * 0.035, y + 0.015 + fh / 2, zpos)
+            section.addChild(box)
         }
     }
+
+    // Green endcap strip along the top front edge.
+    let cap = ModelEntity(mesh: .generateBox(width: 0.05, height: 0.16, depth: unitW - 0.04, cornerRadius: 0.012),
+                          materials: [UnlitMaterial(color: wgGreen)])
+    cap.position = SIMD3<Float>(faceX + facing * 0.03, height - 0.06, 0)
+    section.addChild(cap)
+
     section.position = SIMD3<Float>(xSide, 0, z)
     return section
 }
@@ -444,10 +505,12 @@ struct ImmersiveExperienceView: View {
     @State private var shopperEntities: [Entity] = []
     @State private var sectionsByName: [String: Entity] = [:]
     @State private var activeHighlightName: String? = nil
+    @State private var highlightedSections: Set<String> = []
     @State private var highlightLight = Entity()
 
-    // Panel — 1.5 m × 0.95 m, 1.8 m ahead, eye level 1.55 m, corner radius 0.055 m.
-    private let panelCenter = SIMD3<Float>(0, 1.55, -1.8)
+    // Panel — 1.5 m × 0.95 m, 1.8 m ahead, corner radius 0.055 m. Sits a touch
+    // above eye level so it lands ~37% down the frame like the mockup.
+    private let panelCenter = SIMD3<Float>(0, 1.62, -1.8)
     private let panelW: Float = 1.5
     private let panelH: Float = 0.95
     private let panelCorner: Float = 0.055
@@ -709,25 +772,33 @@ struct ImmersiveExperienceView: View {
         }
     }
 
+    /// Highlight a whole section — every facing glows emissive gold (mockup: the
+    /// gold wedge covers the section); off restores the pastel hue family.
     private func setSection(_ section: Entity, on: Bool, pulse: Float = 1) {
+        let parts = section.name.split(separator: "_")
+        let hue = (Int(parts.last ?? "0") ?? 0) + (parts.count > 1 && parts[1] == "Right" ? 4 : 0)
+        var slot = 0
         for child in section.children {
-            guard child.name.hasPrefix("Product_"), let model = child as? ModelEntity else { continue }
+            guard child.name == "Facing", let model = child as? ModelEntity else { continue }
             if on {
                 var m = PhysicallyBasedMaterial()
                 m.baseColor = .init(tint: hlGold)
                 m.emissiveColor = .init(color: hlGold)
-                m.emissiveIntensity = 0.8 + 1.8 * pulse
-                m.roughness = .init(floatLiteral: 0.35)
+                m.emissiveIntensity = 0.7 + 2.0 * pulse
+                m.roughness = .init(floatLiteral: 0.4)
                 model.model?.materials = [m]
             } else {
-                let idx = Int(child.name.dropFirst("Product_".count)) ?? 0
-                model.model?.materials = [SimpleMaterial(color: productPalette[idx % productPalette.count], isMetallic: false)]
+                model.model?.materials = [UnlitMaterial(color: facingColor(section: hue, shelf: slot / 8, slot: slot % 8))]
             }
+            slot += 1
         }
     }
 
     private func clearHighlight() {
-        for section in sectionsByName.values { setSection(section, on: false) }
+        for name in highlightedSections {
+            if let s = sectionsByName[name] { setSection(s, on: false) }
+        }
+        highlightedSections = []
         activeHighlightName = nil
         highlightLight.isEnabled = false
     }
@@ -736,7 +807,10 @@ struct ImmersiveExperienceView: View {
     private func highlightSection(for step: Int) {
         clearHighlight()
         if step >= 4 {
-            for section in sectionsByName.values { setSection(section, on: true, pulse: 1) }
+            for (name, section) in sectionsByName {
+                setSection(section, on: true, pulse: 1)
+                highlightedSections.insert(name)
+            }
             activeHighlightName = "*"
             Task { @MainActor in
                 try? await Task.sleep(nanoseconds: 2_400_000_000)
@@ -746,6 +820,7 @@ struct ImmersiveExperienceView: View {
         }
         guard let name = Self.sectionName(for: step), let section = sectionsByName[name] else { return }
         setSection(section, on: true)
+        highlightedSections = [name]
         activeHighlightName = name
         highlightLight.position = section.position + SIMD3<Float>(0, 1.7, 0)
         highlightLight.isEnabled = true
@@ -784,113 +859,114 @@ struct ImmersiveExperienceView: View {
     // MARK: Environment geometry
 
     private func buildLighting() -> Entity {
+        // The environment is flat-shaded (UnlitMaterial) to match the mockup's
+        // bright illustrative look, so lighting here only needs to give the
+        // chrome trolley and the gold highlight something to catch.
         let root = Entity()
-        let key = DirectionalLightComponent(color: UIColor(red: 0.99, green: 0.99, blue: 1.0, alpha: 1), intensity: 2200)
+        let key = DirectionalLightComponent(color: .white, intensity: 1400)
         let keyE = Entity()
         keyE.components.set(key)
-        keyE.look(at: SIMD3<Float>(0, 0, -6), from: SIMD3<Float>(0, 6, 2), relativeTo: nil)
+        keyE.look(at: SIMD3<Float>(0, 0, -4), from: SIMD3<Float>(0, 5, 3), relativeTo: nil)
         root.addChild(keyE)
-        for i in 0..<6 {
-            let e = Entity()
-            e.components.set(PointLightComponent(color: .white, intensity: 2000, attenuationRadius: 6))
-            e.position = SIMD3<Float>(0, 3.5, 0.5 - Float(i) * 2.6)
-            root.addChild(e)
-        }
+        let fill = Entity()
+        fill.components.set(PointLightComponent(color: .white, intensity: 1400, attenuationRadius: 5))
+        fill.position = SIMD3<Float>(0, 2.4, -0.5)
+        root.addChild(fill)
         return root
     }
 
     private func buildStore() -> Entity {
         let root = Entity()
         root.name = "Store"
-        let width: Float = 2.7 + 2.2   // aisle + two shelf depths
-        let depth: Float = 26
+        let width: Float = 4.9        // aisle 2.7 + two shelf depths
+        let depth: Float = 24
         let centerZ: Float = -depth / 2 + 1.0
         let wallH: Float = 3.8
 
-        var floorMat = PhysicallyBasedMaterial()
-        if let tex = makeTiledTexture(columns: Int(width / 1.2), rows: Int(depth / 1.2),
-                                      light: floorLight, dark: floorMid, grout: shelfEdge) {
-            floorMat.baseColor = .init(texture: .init(tex))
-        } else {
-            floorMat.baseColor = .init(tint: floorLight)
-        }
-        floorMat.roughness = .init(floatLiteral: 0.4)
+        // Floor — near-white with a faint tile grid, flat shaded.
+        var floorMat = UnlitMaterial(color: floorWhite)
+        if let tex = makeFloorTexture() { floorMat.color = .init(tint: .white, texture: .init(tex)) }
         let floor = ModelEntity(mesh: .generatePlane(width: width, depth: depth), materials: [floorMat])
         floor.position = SIMD3<Float>(0, 0, centerZ)
         root.addChild(floor)
 
-        let ceiling = ModelEntity(mesh: .generatePlane(width: width, depth: depth),
-                                  materials: [SimpleMaterial(color: UIColor(white: 0.98, alpha: 1), isMetallic: false)])
+        // Ceiling — near-white panel grid.
+        var ceilMat = UnlitMaterial(color: ceilingWhite)
+        if let tex = makeCeilingTexture() { ceilMat.color = .init(tint: .white, texture: .init(tex)) }
+        let ceiling = ModelEntity(mesh: .generatePlane(width: width, depth: depth), materials: [ceilMat])
         ceiling.position = SIMD3<Float>(0, wallH, centerZ)
         ceiling.transform.rotation = simd_quatf(angle: .pi, axis: SIMD3<Float>(1, 0, 0))
         root.addChild(ceiling)
 
-        var stripMat = PhysicallyBasedMaterial()
-        stripMat.baseColor = .init(tint: .white)
-        stripMat.emissiveColor = .init(color: .white)
-        stripMat.emissiveIntensity = 3.0
-        var sz: Float = 0.5
-        while sz > -depth + 2 {
-            let strip = ModelEntity(mesh: .generateBox(width: 0.14, height: 0.04, depth: 2.2), materials: [stripMat])
-            strip.position = SIMD3<Float>(0, wallH - 0.05, sz)
-            root.addChild(strip)
-            sz -= 3.0
-        }
+        // Warm centre light strip (subtle glow line down the aisle).
+        var glow = UnlitMaterial(color: UIColor(red: 1.0, green: 0.985, blue: 0.93, alpha: 1))
+        glow.color = .init(tint: UIColor(red: 1.0, green: 0.985, blue: 0.93, alpha: 1))
+        let strip = ModelEntity(mesh: .generatePlane(width: 0.5, depth: depth - 2), materials: [glow])
+        strip.position = SIMD3<Float>(0, wallH - 0.02, centerZ)
+        strip.transform.rotation = simd_quatf(angle: .pi, axis: SIMD3<Float>(1, 0, 0))
+        root.addChild(strip)
 
-        let backWall = ModelEntity(mesh: .generatePlane(width: width, depth: wallH),
-                                   materials: [SimpleMaterial(color: UIColor(red: 0.95, green: 0.94, blue: 0.90, alpha: 1), isMetallic: false)])
+        // Walls — near-white.
+        let wallMat = UnlitMaterial(color: aisleWhite)
+        let backWall = ModelEntity(mesh: .generatePlane(width: width, depth: wallH), materials: [wallMat])
         backWall.position = SIMD3<Float>(0, wallH / 2, -depth + 1.0)
         backWall.transform.rotation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
         root.addChild(backWall)
-
-        let sideMat = SimpleMaterial(color: UIColor(red: 0.93, green: 0.94, blue: 0.93, alpha: 1), isMetallic: false)
-        let leftWall = ModelEntity(mesh: .generatePlane(width: depth, depth: wallH), materials: [sideMat])
+        let leftWall = ModelEntity(mesh: .generatePlane(width: depth, depth: wallH), materials: [wallMat])
         leftWall.position = SIMD3<Float>(-width / 2, wallH / 2, centerZ)
         leftWall.transform.rotation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
         root.addChild(leftWall)
-        let rightWall = ModelEntity(mesh: .generatePlane(width: depth, depth: wallH), materials: [sideMat])
+        let rightWall = ModelEntity(mesh: .generatePlane(width: depth, depth: wallH), materials: [wallMat])
         rightWall.position = SIMD3<Float>(width / 2, wallH / 2, centerZ)
         rightWall.transform.rotation = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(0, 0, 1))
         root.addChild(rightWall)
 
-        let signs = ["FRESH PRODUCE", "DAIRY & EGGS", "SNACKS", "BEVERAGES", "HEALTH & WELLNESS"]
-        for (i, text) in signs.enumerated() {
-            let w = Float(1.7) - Float(i) * 0.12
-            root.addChild(makeAisleSign(text, width: w, at: SIMD3<Float>(0, 2.75, signZ[i])))
+        // Atmospheric depth — translucent white panes so the far aisle washes
+        // out to near-white like the mockup's haze.
+        for (z, alpha) in [(Float(-9), CGFloat(0.30)), (Float(-13), CGFloat(0.45)), (Float(-17), CGFloat(0.7))] {
+            var m = UnlitMaterial(color: hazeWhite.withAlphaComponent(alpha))
+            m.blending = .transparent(opacity: .init(floatLiteral: Float(alpha)))
+            let haze = ModelEntity(mesh: .generatePlane(width: width + 2, height: wallH + 1), materials: [m])
+            haze.position = SIMD3<Float>(0, wallH / 2, z)
+            root.addChild(haze)
         }
 
-        root.addChild(makeCheckout(at: SIMD3<Float>(0, 0, -19.0)))
+        let signs = ["FRESH PRODUCE", "DAIRY & EGGS", "SNACKS", "BEVERAGES", "HEALTH & WELLNESS"]
+        for (i, text) in signs.enumerated() {
+            let w = Float(1.9) - Float(i) * 0.16
+            root.addChild(makeAisleSign(text, width: w, at: SIMD3<Float>(0, 2.85, signZ[i])))
+        }
+
+        root.addChild(makeCheckout(at: SIMD3<Float>(0, 0, -18.0)))
         return root
     }
 
     // MARK: Panel entities
 
     private func buildPanelBacking() -> ModelEntity {
-        // "Slightly opaque white border entity behind it" — sits behind, a
-        // touch larger, so a soft white edge frames the panel and dark text
-        // stays readable over the warm-grey aisle.
-        let mesh = MeshResource.generateBox(width: panelW + 0.05, height: panelH + 0.05, depth: 0.012, cornerRadius: panelCorner + 0.01)
-        var m = UnlitMaterial(color: UIColor(white: 1.0, alpha: 0.62))
-        m.blending = .transparent(opacity: .init(floatLiteral: 0.62))
-        let e = ModelEntity(mesh: mesh, materials: [m])
+        // The mockup's reasoning panel is a readable frosted-white slab (fill
+        // ~66→50%), not see-through — so the backing carries the surface and
+        // the green frame + light front sheen sit on top of it.
+        let mesh = MeshResource.generateBox(width: panelW, height: panelH, depth: 0.012, cornerRadius: panelCorner)
+        let e = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: UIColor(red: 0.965, green: 0.972, blue: 0.968, alpha: 1))])
         e.name = "PanelBacking"
-        e.position = SIMD3<Float>(panelCenter.x, panelCenter.y, panelCenter.z - 0.012)
+        e.position = SIMD3<Float>(panelCenter.x, panelCenter.y, panelCenter.z - 0.014)
         return e
     }
 
     private func buildPanelBorder() -> ModelEntity {
-        let mesh = MeshResource.generateBox(width: panelW + 0.018, height: panelH + 0.018, depth: 0.008, cornerRadius: panelCorner)
+        let mesh = MeshResource.generateBox(width: panelW + 0.02, height: panelH + 0.02, depth: 0.008, cornerRadius: panelCorner + 0.006)
         let e = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: wgGreen.withAlphaComponent(0.85))])
         e.name = "PanelBorder"
-        e.position = SIMD3<Float>(panelCenter.x, panelCenter.y, panelCenter.z - 0.006)
+        e.position = SIMD3<Float>(panelCenter.x, panelCenter.y, panelCenter.z - 0.02)
         return e
     }
 
     private func buildPanelGlass() -> ModelEntity {
-        let mesh = MeshResource.generateBox(width: panelW, height: panelH, depth: 0.01, cornerRadius: panelCorner)
-        // Frosted glass: very light white at 0.15 alpha.
-        var m = UnlitMaterial(color: UIColor(red: 0.97, green: 0.97, blue: 0.97, alpha: 0.15))
-        m.blending = .transparent(opacity: .init(floatLiteral: 0.15))
+        // Light front sheen for the glass feel.
+        let mesh = MeshResource.generateBox(width: panelW - 0.01, height: panelH - 0.01, depth: 0.01, cornerRadius: panelCorner)
+        var m = UnlitMaterial(color: UIColor(white: 1.0, alpha: 0.18))
+        m.blending = .transparent(opacity: .init(floatLiteral: 0.18))
         let e = ModelEntity(mesh: mesh, materials: [m])
         e.name = "MainPanel"
         e.position = panelCenter
