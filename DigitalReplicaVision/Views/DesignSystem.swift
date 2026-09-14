@@ -8,15 +8,20 @@
 //
 
 import SwiftUI
+import UIKit
 
 extension Color {
     static let fieldStone = Color(red: 0.910, green: 0.886, blue: 0.839)
     static let fieldCard = Color(red: 0.984, green: 0.976, blue: 0.957)
     static let fieldInk = Color(red: 0.149, green: 0.129, blue: 0.098)
     static let fieldInkMuted = Color(red: 0.420, green: 0.388, blue: 0.333)
-    static let fieldPlum = Color(red: 0.294, green: 0.227, blue: 0.471)
-    static let fieldMoss = Color(red: 0.361, green: 0.420, blue: 0.259)
+    // App-wide accent: Woolworths green (#008248), matching the immersive
+    // scenario's Market.green so the flat screens and the 3D experience
+    // share one consistent accent colour instead of two.
+    static let fieldPlum = Color(red: 0.0, green: 0.510, blue: 0.282)
+    static let fieldMoss = Color(red: 0.0, green: 0.510, blue: 0.282)
     static let fieldRust = Color(red: 0.635, green: 0.243, blue: 0.180)
+    static let fieldAmber = Color(red: 0.741, green: 0.518, blue: 0.129)
 }
 
 // Lets `.fieldPlum` etc. resolve via dot-shorthand anywhere a `ShapeStyle`
@@ -29,6 +34,18 @@ extension ShapeStyle where Self == Color {
     static var fieldPlum: Color { .fieldPlum }
     static var fieldMoss: Color { .fieldMoss }
     static var fieldRust: Color { .fieldRust }
+    static var fieldAmber: Color { .fieldAmber }
+}
+
+// The same palette as UIColor, for RealityKit materials in the immersive
+// scenario — so the 3D experience and the flat screens share one accent
+// language instead of inventing a second one for the headset.
+extension UIColor {
+    static let fieldCard = UIColor(red: 0.984, green: 0.976, blue: 0.957, alpha: 1)
+    static let fieldInk = UIColor(red: 0.149, green: 0.129, blue: 0.098, alpha: 1)
+    static let fieldPlum = UIColor(red: 0.0, green: 0.510, blue: 0.282, alpha: 1)
+    static let fieldMoss = UIColor(red: 0.0, green: 0.510, blue: 0.282, alpha: 1)
+    static let fieldRust = UIColor(red: 0.635, green: 0.243, blue: 0.180, alpha: 1)
 }
 
 // MARK: - Typography
