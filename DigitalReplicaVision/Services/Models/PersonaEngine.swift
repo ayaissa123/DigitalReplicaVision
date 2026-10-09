@@ -146,6 +146,9 @@ class PersonaEngine {
 
     static let failedPrediction = "This section could not be generated from the available data."
 
+    /// Most recent model error, used to explain a run where nothing generated.
+    private static var lastError: Error?
+
     // MARK: - Source selection (personality.py's `file = ...` logic)
 
     /// Entries llama_predictions reads from the chosen file: search queries,
@@ -190,6 +193,7 @@ class PersonaEngine {
             guard isCurrent() else { throw CancellationError() }
         }
 
+        lastError = nil
         var outputs: [String: String] = [:]
         for (number, prediction) in predictions.enumerated() {
             try Task.checkCancellation()
@@ -197,6 +201,13 @@ class PersonaEngine {
             progress("Generating predictions... (\(number + 1)/\(predictions.count))")
             let index = indexes[entries(for: prediction.source, in: data)]!
             outputs[prediction.name] = try await run(prediction, index: index)
+        }
+
+        // Every prediction failing means the model itself couldn't run (e.g. a
+        // simulator without Apple Intelligence model assets), not that the data
+        // was unsuitable — report that instead of 16 identical placeholders.
+        if outputs.values.allSatisfy({ $0 == failedPrediction }), let lastError {
+            throw PersonaEngineError.generationFailed(lastError.localizedDescription)
         }
 
         let results = categories.map { category in
@@ -216,7 +227,7 @@ class PersonaEngine {
         while true {
             let retrieved = await HistoryRetriever.nearest(to: prediction.faissQuery, in: index, k: k)
             let session = LanguageModelSession(instructions: "Based on the following search history: \(retrieved.joined(separator: ", ")).")
-            let options = GenerationOptions(sampling: .random(top: 5), temperature: 0.4,
+            let options = GenerationOptions(samplingMode: .random(top: 5), temperature: 0.4,
                                             maximumResponseTokens: prediction.maxTokens)
             do {
                 let response = try await session.respond(to: "\(prediction.userContent).", options: options)
@@ -228,6 +239,8 @@ class PersonaEngine {
                 k /= 2
             } catch {
                 // A refusal or safety error on one prediction must not abort the whole profile.
+                print("PersonaEngine: \(prediction.name) failed: \(String(reflecting: error))")
+                lastError = error
                 return failedPrediction
             }
         }
@@ -249,10 +262,13 @@ class PersonaEngine {
 
 enum PersonaEngineError: LocalizedError {
     case modelUnavailable(String)
+    case generationFailed(String)
 
     var errorDescription: String? {
         switch self {
         case .modelUnavailable(let message): return message
+        case .generationFailed(let detail):
+            return "The on-device model couldn't generate any part of the profile. If you're using the visionOS Simulator, its Apple Intelligence model may not be installed; try a real Apple Vision Pro. (\(detail))"
         }
     }
 }
