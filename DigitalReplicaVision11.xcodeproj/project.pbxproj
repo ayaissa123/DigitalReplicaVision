@@ -8,7 +8,6 @@
 
 /* Begin PBXBuildFile section */
 		02153F473010D6E2001E78A4 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F463010D6E2001E78A4 /* ProfileView.swift */; };
-		281B3D67090439D72EC7C001 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E44DA89A352402D0A34B60 /* DesignSystem.swift */; };
 		02153F4A3010D71E001E78A4 /* PaperSurveyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F493010D71E001E78A4 /* PaperSurveyView.swift */; };
 		02153F4C3010D74C001E78A4 /* ScenarioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F4B3010D74C001E78A4 /* ScenarioView.swift */; };
 		02153F4E3010D75F001E78A4 /* DeleteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F4D3010D75F001E78A4 /* DeleteView.swift */; };
@@ -18,17 +17,18 @@
 		025A99812FF7C5300069E701 /* InstagramParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025A99802FF7C5300069E701 /* InstagramParser.swift */; };
 		025A99832FF7C53D0069E701 /* TwitterParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025A99822FF7C53D0069E701 /* TwitterParser.swift */; };
 		025A99852FF7C9070069E701 /* LinkedInParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025A99842FF7C9070069E701 /* LinkedInParser.swift */; };
-		02842C722FF64C20004B32CB /* ToggleImmersiveSpaceButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02842C712FF64C17004B32CB /* ToggleImmersiveSpaceButton.swift */; };
 		029A904F3010B597008F273C /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029A904E3010B597008F273C /* HomeView.swift */; };
 		029A90513010B5B6008F273C /* UploadedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 029A90503010B5B6008F273C /* UploadedView.swift */; };
-		02CF7BA2300609EC00BE2930 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02CF7BA1300609EC00BE2930 /* AppModel.swift */; };
-		02CF7BA430060A6600BE2930 /* ImmersiveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02CF7BA330060A6600BE2930 /* ImmersiveView.swift */; };
 		02E96F512FF38CE1002DBED1 /* RealityKitContent in Frameworks */ = {isa = PBXBuildFile; productRef = 02E96F502FF38CE1002DBED1 /* RealityKitContent */; };
-		E135AF6F2358AC9A17B311CE /* ZipFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 9315352D45267AA949BEBED2 /* ZipFoundation */; };
 		02E96F7B2FF38DF7002DBED1 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E96F742FF38DF7002DBED1 /* ContentView.swift */; };
 		02E96F7C2FF38DF7002DBED1 /* DigitalReplicaVisionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E96F752FF38DF7002DBED1 /* DigitalReplicaVisionApp.swift */; };
 		02E96F7F2FF38DF7002DBED1 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 02E96F732FF38DF7002DBED1 /* Assets.xcassets */; };
 		02E96F892FF39628002DBED1 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E96F882FF39628002DBED1 /* AppState.swift */; };
+		281B3D67090439D72EC7C001 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22E44DA89A352402D0A34B60 /* DesignSystem.swift */; };
+		AE87D280849A647811589103 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 9315352D45267AA949BEBED2 /* ZIPFoundation */; };
+		D4038A4676BCE0C301521977 /* ArchiveImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 451F9A1E2406694846B2197E /* ArchiveImporter.swift */; };
+		E135AF6F2358AC9A17B311CE /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 9315352D45267AA949BEBED2 /* ZIPFoundation */; };
+		ED8A2EC459BBA549F2B9E85F /* ExportJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6F359E21E0E34E883024AE1 /* ExportJSON.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -43,7 +43,6 @@
 
 /* Begin PBXFileReference section */
 		02153F463010D6E2001E78A4 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
-		22E44DA89A352402D0A34B60 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
 		02153F493010D71E001E78A4 /* PaperSurveyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperSurveyView.swift; sourceTree = "<group>"; };
 		02153F4B3010D74C001E78A4 /* ScenarioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScenarioView.swift; sourceTree = "<group>"; };
 		02153F4D3010D75F001E78A4 /* DeleteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteView.swift; sourceTree = "<group>"; };
@@ -53,11 +52,8 @@
 		025A99802FF7C5300069E701 /* InstagramParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InstagramParser.swift; sourceTree = "<group>"; };
 		025A99822FF7C53D0069E701 /* TwitterParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TwitterParser.swift; sourceTree = "<group>"; };
 		025A99842FF7C9070069E701 /* LinkedInParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkedInParser.swift; sourceTree = "<group>"; };
-		02842C712FF64C17004B32CB /* ToggleImmersiveSpaceButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToggleImmersiveSpaceButton.swift; sourceTree = "<group>"; };
 		029A904E3010B597008F273C /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		029A90503010B5B6008F273C /* UploadedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadedView.swift; sourceTree = "<group>"; };
-		02CF7BA1300609EC00BE2930 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
-		02CF7BA330060A6600BE2930 /* ImmersiveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImmersiveView.swift; sourceTree = "<group>"; };
 		02E96F4B2FF38CE1002DBED1 /* DigitalReplicaVision.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = DigitalReplicaVision.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		02E96F4F2FF38CE1002DBED1 /* RealityKitContent */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = RealityKitContent; sourceTree = "<group>"; };
 		02E96F5F2FF38CE4002DBED1 /* DigitalReplicaVisionTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DigitalReplicaVisionTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -66,6 +62,9 @@
 		02E96F752FF38DF7002DBED1 /* DigitalReplicaVisionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DigitalReplicaVisionApp.swift; sourceTree = "<group>"; };
 		02E96F772FF38DF7002DBED1 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		02E96F882FF39628002DBED1 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
+		22E44DA89A352402D0A34B60 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		451F9A1E2406694846B2197E /* ArchiveImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveImporter.swift; sourceTree = "<group>"; };
+		F6F359E21E0E34E883024AE1 /* ExportJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportJSON.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -82,7 +81,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				02E96F512FF38CE1002DBED1 /* RealityKitContent in Frameworks */,
-				E135AF6F2358AC9A17B311CE /* ZipFoundation in Frameworks */,
+				E135AF6F2358AC9A17B311CE /* ZIPFoundation in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -90,6 +89,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				AE87D280849A647811589103 /* ZIPFoundation in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -116,6 +116,8 @@
 			isa = PBXGroup;
 			children = (
 				025A997B2FF7C5040069E701 /* GoogleParser.swift */,
+				451F9A1E2406694846B2197E /* ArchiveImporter.swift */,
+				F6F359E21E0E34E883024AE1 /* ExportJSON.swift */,
 				025A997D2FF7C5180069E701 /* FacebookParser.swift */,
 				025A99802FF7C5300069E701 /* InstagramParser.swift */,
 				025A99822FF7C53D0069E701 /* TwitterParser.swift */,
@@ -161,9 +163,6 @@
 				02E96F742FF38DF7002DBED1 /* ContentView.swift */,
 				02E96F752FF38DF7002DBED1 /* DigitalReplicaVisionApp.swift */,
 				02E96F772FF38DF7002DBED1 /* Info.plist */,
-				02842C712FF64C17004B32CB /* ToggleImmersiveSpaceButton.swift */,
-				02CF7BA1300609EC00BE2930 /* AppModel.swift */,
-				02CF7BA330060A6600BE2930 /* ImmersiveView.swift */,
 			);
 			path = DigitalReplicaVision;
 			sourceTree = "<group>";
@@ -241,7 +240,7 @@
 			name = DigitalReplicaVision;
 			packageProductDependencies = (
 				02E96F502FF38CE1002DBED1 /* RealityKitContent */,
-				9315352D45267AA949BEBED2 /* ZipFoundation */,
+				9315352D45267AA949BEBED2 /* ZIPFoundation */,
 			);
 			productName = DigitalReplicaVision;
 			productReference = 02E96F4B2FF38CE1002DBED1 /* DigitalReplicaVision.app */;
@@ -265,6 +264,7 @@
 			);
 			name = DigitalReplicaVisionTests;
 			packageProductDependencies = (
+				9315352D45267AA949BEBED2 /* ZIPFoundation */,
 			);
 			productName = DigitalReplicaVisionTests;
 			productReference = 02E96F5F2FF38CE4002DBED1 /* DigitalReplicaVisionTests.xctest */;
@@ -289,7 +289,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 02E96F462FF38CE1002DBED1 /* Build configuration list for PBXProject "DigitalReplicaVision" */;
+			buildConfigurationList = 02E96F462FF38CE1002DBED1 /* Build configuration list for PBXProject "DigitalReplicaVision11" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -339,11 +339,8 @@
 				02153F4A3010D71E001E78A4 /* PaperSurveyView.swift in Sources */,
 				025A997C2FF7C5040069E701 /* GoogleParser.swift in Sources */,
 				029A904F3010B597008F273C /* HomeView.swift in Sources */,
-				02842C722FF64C20004B32CB /* ToggleImmersiveSpaceButton.swift in Sources */,
 				029A90513010B5B6008F273C /* UploadedView.swift in Sources */,
 				02153F4C3010D74C001E78A4 /* ScenarioView.swift in Sources */,
-				02CF7BA2300609EC00BE2930 /* AppModel.swift in Sources */,
-				02CF7BA430060A6600BE2930 /* ImmersiveView.swift in Sources */,
 				02153F4E3010D75F001E78A4 /* DeleteView.swift in Sources */,
 				02153F473010D6E2001E78A4 /* ProfileView.swift in Sources */,
 				025A99812FF7C5300069E701 /* InstagramParser.swift in Sources */,
@@ -354,6 +351,8 @@
 				025A99832FF7C53D0069E701 /* TwitterParser.swift in Sources */,
 				02E96F892FF39628002DBED1 /* AppState.swift in Sources */,
 				281B3D67090439D72EC7C001 /* DesignSystem.swift in Sources */,
+				D4038A4676BCE0C301521977 /* ArchiveImporter.swift in Sources */,
+				ED8A2EC459BBA549F2B9E85F /* ExportJSON.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -386,6 +385,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "$(TARGET_NAME)/Info.plist";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Used for local on-device AI processing only.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app reads your exported data files to generate your digital replica.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -399,7 +400,7 @@
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 7;
 				XROS_DEPLOYMENT_TARGET = 26.5;
 			};
@@ -416,6 +417,8 @@
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = "$(TARGET_NAME)/Info.plist";
+				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Used for local on-device AI processing only.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app reads your exported data files to generate your digital replica.";
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
@@ -429,7 +432,7 @@
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 7;
 				XROS_DEPLOYMENT_TARGET = 26.5;
 			};
@@ -574,7 +577,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 7;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DigitalReplicaVision.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DigitalReplicaVision";
 				XROS_DEPLOYMENT_TARGET = 26.5;
@@ -597,7 +600,7 @@
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 5.0;
+				SWIFT_VERSION = 6.0;
 				TARGETED_DEVICE_FAMILY = 7;
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/DigitalReplicaVision.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DigitalReplicaVision";
 				XROS_DEPLOYMENT_TARGET = 26.5;
@@ -607,7 +610,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		02E96F462FF38CE1002DBED1 /* Build configuration list for PBXProject "DigitalReplicaVision" */ = {
+		02E96F462FF38CE1002DBED1 /* Build configuration list for PBXProject "DigitalReplicaVision11" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				02E96F692FF38CE4002DBED1 /* Debug */,
@@ -652,7 +655,7 @@
 			isa = XCSwiftPackageProductDependency;
 			productName = RealityKitContent;
 		};
-		9315352D45267AA949BEBED2 /* ZipFoundation */ = {
+		9315352D45267AA949BEBED2 /* ZIPFoundation */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 653DD666EAC02C31E1C8A466 /* XCRemoteSwiftPackageReference "ZipFoundation" */;
 			productName = ZIPFoundation;

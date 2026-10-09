@@ -10,29 +10,34 @@ import Foundation
 enum TwitterParser {
     
     static func parseTweets(_ data: Data) -> [String] {
-        let array = stripJSAndParse(data)
+        let array = stripJSAndParse(data) ?? []
         return array.compactMap { entry in
             let tweet = entry["tweet"] as? [String: Any]
-            return tweet?["full_text"] as? String
+            let note = (tweet?["note_tweet"] as? [String: Any])?["note_tweet_results"] as? [String: Any]
+            return ((note?["result"] as? [String: Any])?["text"] as? String) ?? tweet?["full_text"] as? String
         }
         
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
     }
     
     static func parseLikes(_ data: Data) -> [String] {
-        let array = stripJSAndParse(data)
+        let array = stripJSAndParse(data) ?? []
         return array.compactMap { entry in
             let like = entry["like"] as? [String: Any]
             return like?["fullText"] as? String
         }
         
+        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         .filter { !$0.isEmpty }
     }
     
-    private static func stripJSAndParse(_ data: Data) -> [[String: Any]] {
-        guard var text = String(data: data, encoding: .utf8) else { return [] }
+    static func isValidArchive(_ data: Data) -> Bool { stripJSAndParse(data) != nil }
 
-        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func stripJSAndParse(_ data: Data) -> [[String: Any]]? {
+        guard var text = String(data: data, encoding: .utf8) else { return nil }
+
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
 
         // Twitter/X wraps every export file as `window.YTD.<name>.part<n> = [ … ]`
         // (sometimes `;`-terminated). This mirrors the regex the original
@@ -45,9 +50,6 @@ enum TwitterParser {
             options: .regularExpression
         ) {
             text = String(text[assignRange.upperBound...])
-        } else if let eqRange = text.range(of: "=") {
-            // Fallback: some manually-trimmed exports arrive as "… = [ … ]".
-            text = String(text[eqRange.upperBound...])
         }
 
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -56,10 +58,10 @@ enum TwitterParser {
         }
 
         guard let jsonData = text.data(using: .utf8),
-              let array = try? JSONSerialization.jsonObject(with: jsonData, options: []) as? [[String: Any]] else {
-            return []
+              let array = try? JSONSerialization.jsonObject(with: jsonData, options: []) as? [Any] else {
+            return nil
         }
-        return array
+        return array.compactMap { $0 as? [String: Any] }
     }
 }
 

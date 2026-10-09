@@ -10,9 +10,7 @@ import Foundation
 enum FacebookParser {
     
     static func parseLikes(_ data: Data) -> [String] {
-        guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-                
-        else { return [] }
+        let array = ExportJSON.rows(data, keys: ["likes_and_reactions", "reactions_v2", "your_posts", "posts_v2"])
         
         let validReactions: Set<String> = ["LIKE", "HAHA", "WOW", "LOVE"]
         // Matches Python's facebook_parser.parseFacebookLikes:
@@ -22,8 +20,8 @@ enum FacebookParser {
         
         return array.compactMap { entry in
             
-            guard let dataArr = entry["data"] as? [[String: Any]],
-                  let reaction = dataArr.first?["reaction"] as? [String: Any],
+            let dataArr = ExportJSON.dictionaries(entry["data"])
+            guard let reaction = dataArr.first?["reaction"] as? [String: Any],
                   let reactionType = reaction["reaction"] as? String,
                   validReactions.contains(reactionType),
                   let title = entry["title"] as? String
@@ -37,43 +35,43 @@ enum FacebookParser {
     }
     
     static func parsePosts(_ data: Data) -> [String] {
-        guard let array = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
-                
-        else { return [] }
+        let array = ExportJSON.rows(data, keys: ["likes_and_reactions", "reactions_v2", "your_posts", "posts_v2"])
         
         return array.compactMap { entry in
-            let dataArr = entry["data"] as? [[String: Any]]
-            return dataArr?.first?["post"] as? String
+            let dataArr = ExportJSON.dictionaries(entry["data"])
+            return dataArr.first?["post"] as? String
         }.filter { !$0.isEmpty }
     }
     
     static func parseAdPreferences(_ data: Data) -> [String] {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let labelValues = root["label_values"] as? [[String: Any]]
+        guard let root = ExportJSON.object(data) as? [String: Any],
+              let labelValues = root["label_values"] as? [Any]
                 
         else { return [] }
         
-        return labelValues.flatMap { entry in
+        return ExportJSON.dictionaries(labelValues).flatMap { entry in
                 
-            let dicts = entry["dict"] as? [[String: Any]] ?? []
+            let dicts = ExportJSON.dictionaries(entry["dict"])
             return dicts.compactMap { d in
-                let inner = d["dict"] as? [[String: Any]]
-                return inner?.first?["value"] as? String
+                let inner = ExportJSON.dictionaries(d["dict"])
+                return inner.first?["value"] as? String
                 
             }
         }.filter { !$0.isEmpty }
     }
     
     static func parseOffMeta(_ data: Data) -> [String] {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let activities = root["off_facebook_activity_v2"] as? [[String: Any]]
-        
-        else { return [] }
-        
-        return activities.compactMap { $0["name"] as? String}
-            .filter { !$0.isEmpty }
+        offMetaRecords(data).map(\.company)
     }
-    
+
+    static func offMetaRecords(_ data: Data) -> [OffMetaActivity] {
+        ExportJSON.rows(data, keys: ["off_facebook_activity_v2", "off_facebook_activity"]).compactMap { row in
+            guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+            let firstEvent = ExportJSON.dictionaries(row["events"]).first
+            return OffMetaActivity(company: name, activities: [firstEvent?["type"] as? String ?? ""])
+        }
+    }
+
     private static func extractMatch(from text: String, pattern: String) -> String? {
         guard let regex = try? NSRegularExpression(pattern: pattern)
                 
@@ -101,3 +99,8 @@ enum FacebookParser {
  
  
  */
+
+struct OffMetaActivity: Codable, Equatable {
+    var company: String
+    var activities: [String]
+}

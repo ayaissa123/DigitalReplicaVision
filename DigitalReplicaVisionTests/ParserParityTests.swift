@@ -11,6 +11,7 @@ import Testing
 import Foundation
 @testable import DigitalReplicaVision
 
+@MainActor
 struct ParserParityTests {
 
     // MARK: - Google

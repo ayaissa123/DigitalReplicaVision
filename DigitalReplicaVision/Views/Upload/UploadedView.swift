@@ -15,6 +15,11 @@ struct UploadView: View {
     @State private var activePlatform: Platform? = nil
     @State private var showPicker = false
     @State private var toast: String? = nil
+    @State private var showIncompleteWarning = false
+
+    private var hasIncompleteSource: Bool {
+        appState.platformUploads.values.contains { $0.isPartial }
+    }
 
     var body: some View {
         NavigationStack {
@@ -40,10 +45,10 @@ struct UploadView: View {
                         }
                     }
 
-                    if !appState.platformUploads.isEmpty {
+                    if appState.participantData.hasContent {
                         Button("Continue to profile") {
-                            appState.hasUploadedData = true
-                            appState.activeTab = .profile
+                            if hasIncompleteSource { showIncompleteWarning = true }
+                            else { continueToProfile() }
                         }
                         .buttonStyle(.fieldProminent)
                         .frame(maxWidth: .infinity)
@@ -77,7 +82,18 @@ struct UploadView: View {
                         }
                 }
             }
+            .alert("Some data is incomplete", isPresented: $showIncompleteWarning) {
+                Button("Continue Anyway", role: .destructive) { continueToProfile() }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("One or more platforms only partially loaded. The digital replica's profile will be based on incomplete data for those sources. Continue anyway?")
+            }
         }
+    }
+
+    private func continueToProfile() {
+        appState.hasUploadedData = true
+        appState.activeTab = .profile
     }
 
     // MARK: - Upload handling
@@ -88,18 +104,26 @@ struct UploadView: View {
               let url = urls.first
         else { return }
 
-        guard url.startAccessingSecurityScopedResource() else { return }
+        guard url.startAccessingSecurityScopedResource() else {
+            appState.errorMessage = "Unable to access the selected file. Select it again in Files."
+            return
+        }
         defer { url.stopAccessingSecurityScopedResource() }
 
         do {
             let status: PlatformUploadStatus
             if url.pathExtension.lowercased() == "zip" {
                 let archive = try Archive(url: url, accessMode: .read)
-                status = try scan(archive, for: platform)
+                let imported = try ArchiveImporter.scan(archive, platform: platform, replacing: appState.participantData)
+                appState.participantData = imported.data
+                status = imported.status
             } else if platform == .linkedin {
                 // LinkedIn also accepts a direct Profile.csv, no zip needed.
                 let data = try Data(contentsOf: url)
                 let title = LinkedInParser.parseProfile(data)
+                guard !title.isEmpty else {
+                    throw ArchiveImporter.ImportError.invalid("No recognised LinkedIn fields found. Previous data has been retained.")
+                }
                 appState.participantData.LinkedInTitle = title
                 status = PlatformUploadStatus(
                     summary: title.isEmpty ? "no recognised fields found" : "profile loaded",
@@ -110,176 +134,18 @@ struct UploadView: View {
                 return
             }
 
+            appState.invalidateProfile()
+            appState.hasUploadedData = appState.participantData.hasContent
             appState.platformUploads[platform] = status
             toast = status.isPartial
-                ? "\(platform.title): some expected files were not found"
+                ? "\(platform.title): some sections are missing or empty"
                 : "\(platform.title) loaded — \(status.summary)"
         } catch {
             appState.errorMessage = error.localizedDescription
         }
     }
 
-    /// Recursively scans a platform's export zip for every file this app
-    /// knows how to parse, matching by filename (case-insensitive, partial
-    /// match) anywhere in the archive regardless of folder depth.
-    ///
-    /// Google's three categories all share the filename "My Activity.json"
-    /// across different Takeout folders, so every matching activity file is
-    /// run through all three `GoogleParser` functions — each one already
-    /// only picks up the entries whose internal "header" field matches its
-    /// own category, so this is safe even when a single file mixes headers.
-    private func scan(_ archive: Archive, for platform: Platform) throws -> PlatformUploadStatus {
-        // Local helpers close over `archive` so callers never need to name
-        // ZIPFoundation's entry type directly — it's inferred at each call site.
-        func firstMatch(_ predicate: (String) -> Bool) throws -> Data? {
-            guard let entry = archive.first(where: { predicate($0.path.lowercased()) }) else { return nil }
-            var raw = Data()
-            _ = try archive.extract(entry) { raw.append($0) }
-            return raw
-        }
-        func allMatches(_ predicate: (String) -> Bool) throws -> [Data] {
-            let entries = archive.filter { predicate($0.path.lowercased()) }
-            return try entries.map { entry in
-                var raw = Data()
-                _ = try archive.extract(entry) { raw.append($0) }
-                return raw
-            }
-        }
 
-        var parts: [String] = []
-        var foundCount = 0
-        var expectedCount = 0
-
-        switch platform {
-        case .google:
-            expectedCount = 3
-            let activityFiles = try allMatches { path in
-                let name = (path as NSString).lastPathComponent
-                return name.contains("activity") && name.hasSuffix(".json")
-            }
-            if activityFiles.isEmpty {
-                appState.errorMessage = "This Google export contains no JSON activity files. When you create the Takeout, set the format for \"My Activity\" to JSON (not HTML), then download and upload it again."
-            }
-            var searches: [String] = [], videos: [String] = [], locations: [String] = []
-            for raw in activityFiles {
-                searches += GoogleParser.parseSearches(raw)
-                videos += GoogleParser.parseYoutube(raw)
-                locations += GoogleParser.parseMaps(raw)
-            }
-            if !searches.isEmpty {
-                appState.participantData.googleSearches = searches
-                parts.append("\(searches.count) searches"); foundCount += 1
-            }
-            if !videos.isEmpty {
-                appState.participantData.youtubeWatched = videos
-                parts.append("\(videos.count) videos"); foundCount += 1
-            }
-            if !locations.isEmpty {
-                appState.participantData.mapsLocations = locations
-                parts.append("\(locations.count) locations"); foundCount += 1
-            }
-
-        case .facebook:
-            expectedCount = 4
-            if let raw = try firstMatch({ $0.contains("likes_and_reactions") }) {
-                let items = FacebookParser.parseLikes(raw)
-                appState.participantData.facebookLikes = items
-                parts.append("\(items.count) likes"); foundCount += 1
-            }
-            if let raw = try firstMatch({ $0.contains("your_posts") }) {
-                let items = FacebookParser.parsePosts(raw)
-                appState.participantData.facebookPosts = items
-                parts.append("\(items.count) posts"); foundCount += 1
-            }
-            if let raw = try firstMatch({ $0.contains("ad_preferences") }) {
-                let items = FacebookParser.parseAdPreferences(raw)
-                appState.participantData.facebookAdPreferences = items
-                parts.append("\(items.count) ad preferences"); foundCount += 1
-            }
-            if let raw = try firstMatch({ $0.contains("off_meta") || $0.contains("off_facebook") }) {
-                let items = FacebookParser.parseOffMeta(raw)
-                appState.participantData.facebookOffMeta = items
-                parts.append("\(items.count) off-Meta activities"); foundCount += 1
-            }
-
-        case .instagram:
-            expectedCount = 1
-            if let raw = try firstMatch({ $0.contains("your_topics") }) {
-                let items = InstagramParser.parseTopics(raw)
-                appState.participantData.instagramTopics = items
-                parts.append("\(items.count) topics"); foundCount += 1
-            }
-
-        case .twitter:
-            expectedCount = 2
-            let tweetFiles = try allMatches { path in
-                let name = (path as NSString).lastPathComponent
-                return name.hasPrefix("tweets") && name.hasSuffix(".js")
-            }
-            var tweets: [String] = []
-            for raw in tweetFiles { tweets += TwitterParser.parseTweets(raw) }
-            if !tweets.isEmpty {
-                appState.participantData.twitterTweets = tweets
-                parts.append("\(tweets.count) tweets"); foundCount += 1
-            }
-
-            let likeFiles = try allMatches { path in
-                let name = (path as NSString).lastPathComponent
-                return (name.hasPrefix("like") && name != "likes.js") && name.hasSuffix(".js")
-            }
-            var likes: [String] = []
-            for raw in likeFiles { likes += TwitterParser.parseLikes(raw) }
-            if !likes.isEmpty {
-                appState.participantData.twitterLikes = likes
-                parts.append("\(likes.count) liked tweets"); foundCount += 1
-            }
-
-        case .linkedin:
-            expectedCount = 1
-            let wantedCSVs = [
-                "profile.csv", "positions.csv", "education.csv",
-                "skills.csv", "honors.csv"
-            ]
-            var linkedInFiles: [String: Data] = [:]
-            for name in wantedCSVs {
-                if let raw = try firstMatch({ ($0 as NSString).lastPathComponent == name }) {
-                    linkedInFiles[name] = raw
-                }
-            }
-            if !linkedInFiles.isEmpty {
-                let summary = LinkedInParser.parseArchive(linkedInFiles)
-                appState.participantData.LinkedInTitle = summary
-                parts.append(summary.isEmpty
-                             ? "profile"
-                             : "profile loaded (\(linkedInFiles.count) file\(linkedInFiles.count == 1 ? "" : "s"))")
-                foundCount += 1
-            }
-        }
-
-        // Twitter/X files are also picked up opportunistically if a
-        // participant's export for another platform happens to bundle them.
-        if platform != .twitter {
-            if let raw = try firstMatch({ $0.hasSuffix("tweets.js") }) {
-                let items = TwitterParser.parseTweets(raw)
-                if !items.isEmpty {
-                    appState.participantData.twitterTweets = items
-                    parts.append("\(items.count) tweets")
-                }
-            }
-            if let raw = try firstMatch({ $0.hasSuffix("like.js") }) {
-                let items = TwitterParser.parseLikes(raw)
-                if !items.isEmpty {
-                    appState.participantData.twitterLikes = items
-                    parts.append("\(items.count) liked tweets")
-                }
-            }
-        }
-
-        return PlatformUploadStatus(
-            summary: parts.isEmpty ? "no recognised files found" : parts.joined(separator: ", "),
-            isPartial: foundCount < expectedCount
-        )
-    }
 }
 
 // MARK: - Platform card
@@ -301,12 +167,12 @@ private struct PlatformCard: View {
                     Text(platform.title)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.fieldInk)
-                    Text(platform.description)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.fieldInkMuted)
-                    Text(platform.downloadHint)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.fieldInkMuted.opacity(0.75))
+//                    Text(platform.description)
+//                        .font(.system(size: 12))
+//                        .foregroundStyle(.fieldInkMuted)
+//                    Text(platform.downloadHint)
+//                        .font(.system(size: 11))
+//                        .foregroundStyle(.fieldInkMuted.opacity(0.75))
                 }
 
                 Spacer()
@@ -314,11 +180,30 @@ private struct PlatformCard: View {
 
             FieldDivider()
 
-            HStack(spacing: 10) {
+            if platform == .google {
+                DisclosureGroup("Google export help") {
+                    Text("1. Open Google Takeout and select My Activity.\n2. Include Search, Maps and YouTube activity.\n3. Under available format options, choose JSON when offered; HTML is also supported.\n4. Create a ZIP export, download it, and select it here.\n\nOnly activity from the last year with readable dates is retained. Empty sections may reflect your account history, not an import failure.")
+                        .font(.caption)
+                        .foregroundStyle(.fieldInkMuted)
+                }
+            }
+            if let status, !status.details.isEmpty {
+                DisclosureGroup("Files and extracted records") {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(Array(status.details.enumerated()), id: \.offset) { _, detail in
+                            Text(detail).font(.caption).textSelection(.enabled)
+                        }
+                    }
+                    .foregroundStyle(.fieldInkMuted)
+                }
+            }
+
+            HStack(alignment: .top, spacing: 10) {
                 statusLabel
-                Spacer()
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Button(status == nil ? "Select File" : "Replace File", action: onSelect)
                     .buttonStyle(.fieldLink)
+                    .fixedSize()
             }
         }
         .fieldCard()
@@ -328,7 +213,7 @@ private struct PlatformCard: View {
     private var statusLabel: some View {
         if let status {
             if status.isPartial {
-                Label("Partial — some files not found", systemImage: "exclamationmark.triangle.fill")
+                Label("Partial — \(status.summary)", systemImage: "exclamationmark.triangle.fill")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.fieldAmber)
             } else {

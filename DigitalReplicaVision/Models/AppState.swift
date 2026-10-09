@@ -32,17 +32,23 @@ struct PersonaProfile: Codable {
 enum ScenarioType: String, CaseIterable, Identifiable {
 
     case groceryShopping = "Grocery Shopping"
+    case consumingMedia = "Consuming Media"
+    case targetedAdvertising = "Targeted Advertising"
     var id: String {rawValue}
 
     var description: String {
         switch self {
-        case .groceryShopping:       return "Your replica selects products based on your purchasing profile."
+        case .groceryShopping: return "Your replica selects products based on your purchasing profile."
+        case .consumingMedia: return "Explore a media lounge and see how your interests shape recommendations."
+        case .targetedAdvertising: return "Explore a boutique and examine simulated product recommendations."
         }
     }
 
     var icon: String {
         switch self {
-        case .groceryShopping:       return "cart.fill"
+        case .groceryShopping: return "cart.fill"
+        case .consumingMedia: return "play.rectangle.fill"
+        case .targetedAdvertising: return "tag.fill"
         }
     }
 }
@@ -67,25 +73,25 @@ enum Platform: String, CaseIterable, Identifiable {
         }
     }
 
-    var description: String {
-        switch self {
-        case .google:    return "Full Google Takeout export (.zip)"
-        case .facebook:  return "Full Facebook data export (.zip)"
-        case .instagram: return "Full Instagram data export (.zip)"
-        case .twitter:   return "Full Twitter / X archive (.zip)"
-        case .linkedin:  return "Full LinkedIn data export (.zip), or Profile.csv directly"
-        }
-    }
+//    var description: String {
+//        switch self {
+//        case .google:    return "Full Google Takeout export (.zip)"
+//        case .facebook:  return "Full Facebook data export (.zip)"
+//        case .instagram: return "Full Instagram data export (.zip)"
+//        case .twitter:   return "Full Twitter / X archive (.zip)"
+//        case .linkedin:  return "Full LinkedIn data export (.zip), or Profile.csv directly"
+//        }
+//    }
 
-    var downloadHint: String {
-        switch self {
-        case .google:    return "takeout.google.com"
-        case .facebook:  return "Settings → Your Facebook Information → Download Your Information"
-        case .instagram: return "Settings → Privacy → Download Your Data"
-        case .twitter:   return "Settings → Your Account → Download an archive of your data"
-        case .linkedin:  return "Settings → Data Privacy → Get a copy of your data"
-        }
-    }
+//    var downloadHint: String {
+//        switch self {
+//        case .google:    return "takeout.google.com"
+//        case .facebook:  return "Settings → Your Facebook Information → Download Your Information"
+//        case .instagram: return "Settings → Privacy → Download Your Data"
+//        case .twitter:   return "Settings → Your Account → Download an archive of your data"
+//        case .linkedin:  return "Settings → Data Privacy → Get a copy of your data"
+//        }
+//    }
 
     var icon: String {
         switch self {
@@ -104,6 +110,7 @@ enum Platform: String, CaseIterable, Identifiable {
 struct PlatformUploadStatus {
     var summary: String
     var isPartial: Bool
+    var details: [String] = []
 }
 
 struct ParticipantData { // This is the inbox for everything the participant uploads. The extracted text from a JSON files is stored here before it gets turned into an AI profile.
@@ -118,6 +125,7 @@ struct ParticipantData { // This is the inbox for everything the participant upl
     var facebookOffMeta: [String] = []
     
     var instagramTopics: [String] = []
+    var instagramSearches: [String] = []
     
     var twitterTweets: [String] = []
     var twitterLikes: [String] = []
@@ -127,63 +135,110 @@ struct ParticipantData { // This is the inbox for everything the participant upl
     // Each of these are a list (array) of plain text strings: one array per data source. They are all empty because nothing has been uploaded yet.
     // LinkedIn only gives you one piece of useful data, so instead of an array, this is a single text value. It starts empty.
     
-    func combinedSummary(limit: Int = 100) -> String {
-        // Flattens every uploaded data source into one text block that becomes
-        // the {DATA} placeholder in each PersonaEngine prompt.
-        //
-        // The original project retrieved context with FAISS: for every
-        // prediction it embedded ~100 of the *most semantically relevant*
-        // entries (and deliberately kept duplicates, because a repeated search
-        // term signals stronger interest). Apple Intelligence runs fully
-        // on-device with no vector store, so instead of semantic retrieval
-        // this frequency-ranks each source — the most-repeated items lead,
-        // with an "×N" count — so the strongest signals survive the per-source
-        // cap the same way the original's duplicate-retrieval favoured them.
+    // Keep Python metadata without changing the existing text-array properties.
+    var googleSearchRecords: [GoogleActivity] = []
+    var youtubeRecords: [GoogleActivity] = []
+    var mapsRecords: [GoogleActivity] = []
+    var offMetaRecords: [OffMetaActivity] = []
 
-        var parts: [String] = []
-
-        func add(_ label: String, _ items: [String], cap: Int) {
-            let cleaned = items
-                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-            guard !cleaned.isEmpty else { return }
-
-            var counts: [String: Int] = [:]
-            var firstSeen: [String] = []
-            for item in cleaned {
-                let key = item.lowercased()
-                if counts[key] == nil { firstSeen.append(item) }
-                counts[key, default: 0] += 1
-            }
-            let ranked = firstSeen.sorted {
-                (counts[$0.lowercased()] ?? 0) > (counts[$1.lowercased()] ?? 0)
-            }
-            let shown = ranked.prefix(cap).map { item -> String in
-                let c = counts[item.lowercased()] ?? 1
-                return c > 1 ? "\(item) (\u{00D7}\(c))" : item
-            }
-            let more = ranked.count > cap ? " (+\(ranked.count - cap) more)" : ""
-            parts.append("\(label) [\(cleaned.count) total, most frequent first]: "
-                         + shown.joined(separator: ", ") + more)
-        }
-
-        add("Google searches", googleSearches, cap: limit)
-        add("YouTube videos watched", youtubeWatched, cap: limit)
-        add("Google Maps places and routes", mapsLocations, cap: limit)
-        add("Facebook likes and reactions", facebookLikes, cap: limit)
-        add("Facebook posts", facebookPosts, cap: 30)
-        add("Facebook ad-interest categories (what Meta thinks you want)", facebookAdPreferences, cap: limit)
-        add("Off-Facebook activity (other apps and sites sharing your data with Meta)", facebookOffMeta, cap: limit)
-        add("Instagram algorithmic interest topics", instagramTopics, cap: limit)
-        add("Tweets posted", twitterTweets, cap: 60)
-        add("Tweets liked", twitterLikes, cap: 60)
-
-        if !LinkedInTitle.isEmpty {
-            parts.append("LinkedIn profile — " + LinkedInTitle)
-        }
-
-        return parts.joined(separator: "\n\n")
+    var hasContent: Bool {
+        sources.contains { !$0.items.isEmpty } || !LinkedInTitle.isEmpty
     }
+
+    var sources: [(label: String, items: [String])] {
+        [
+            ("Google searches", googleSearches),
+            ("YouTube videos watched", youtubeWatched),
+            ("Google Maps places and routes", mapsLocations),
+            ("Facebook likes and reactions", facebookLikes),
+            ("Facebook posts", facebookPosts),
+            ("Facebook ad-interest categories", facebookAdPreferences),
+            ("Off-Facebook companies", facebookOffMeta),
+            ("Instagram algorithmic interest topics", instagramTopics),
+            ("Instagram keyword searches", instagramSearches),
+            ("Tweets posted", twitterTweets), ("Tweets liked", twitterLikes)
+        ]
+    }
+
+    /// Case-sensitive counts match Python Counter; ties retain archive order.
+    static func frequencies(_ items: [String]) -> [(text: String, count: Int)] {
+        var counts: [String: Int] = [:]
+        var order: [String: Int] = [:]
+        for (index, item) in items.enumerated() where !item.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if order[item] == nil { order[item] = index }
+            counts[item, default: 0] += 1
+        }
+        return counts.map { (text: $0.key, count: $0.value) }.sorted {
+            $0.count == $1.count ? order[$0.text]! < order[$1.text]! : $0.count > $1.count
+        }
+    }
+
+    /// Fair per-source UTF-8 budgets, with category keyword ranking before
+    /// truncation. This is deterministic lexical retrieval, not FAISS parity.
+    func combinedSummary(limit: Int = 100, category: String? = nil, maxBytes: Int = 2999) -> String {
+        guard limit > 0, maxBytes > 0 else { return "" }
+        let query: [String: [String]] = [
+            "Purchasing Behaviour": ["shop", "buy", "price", "store", "product", "brand", "food"],
+            "Education": ["university", "course", "degree", "study", "school", "tafe"],
+            "Employment": ["job", "career", "work", "engineer", "role", "salary"],
+            "Location Categories": ["sydney", "melbourne", "directions", "place", "park"],
+            "Economic Categories": ["budget", "save", "price", "discount", "work"]
+        ]
+        let groceryTerms = ["grocery", "supermarket", "food", "produce", "fruit", "vegetable", "milk", "bread", "snack", "drink", "coffee", "organic", "coles", "woolworths", "aldi", "budget", "discount"]
+        let terms = category == nil || category == "Purchasing Behaviour" ? groceryTerms : query[category ?? ""] ?? []
+        var evidenceSources = sources
+        if !mapsRecords.isEmpty, let index = evidenceSources.firstIndex(where: { $0.label == "Google Maps places and routes" }) {
+            evidenceSources[index].items = mapsRecords.map { "\($0.text) [\($0.activityType)]" }
+        }
+        evidenceSources = evidenceSources.enumerated().sorted { lhs, rhs in
+            let l = lhs.element.items.filter { item in groceryTerms.contains { item.lowercased().contains($0) } }.count
+            let r = rhs.element.items.filter { item in groceryTerms.contains { item.lowercased().contains($0) } }.count
+            return l == r ? lhs.offset < rhs.offset : l > r
+        }.map(\.element)
+        var blocks: [(String, [String])] = evidenceSources.filter { !$0.items.isEmpty }.map { source in
+            let ranked = Self.frequencies(source.items).enumerated().sorted { lhs, rhs in
+                let l = terms.filter { lhs.element.text.lowercased().contains($0) }.count
+                let r = terms.filter { rhs.element.text.lowercased().contains($0) }.count
+                return l == r ? lhs.offset < rhs.offset : l > r
+            }.prefix(limit).map { pair in
+                let item = pair.element
+                let text = String(item.text.prefix(240)).replacingOccurrences(of: "\n", with: " ")
+                return item.count > 1 ? "\(text) (×\(item.count))" : text
+            }
+            return ("\(source.label) [\(source.items.count) total; selected evidence]", ranked)
+        }
+        if !LinkedInTitle.isEmpty { blocks.append(("LinkedIn", [LinkedInTitle])) }
+        let metadata = googleSearchRecords + youtubeRecords + mapsRecords
+        let dates = metadata.map(\.timestamp).filter { !$0.isEmpty }.sorted()
+        var facts: [String] = []
+        if let first = dates.first, let last = dates.last { facts.append("Activity dates: \(first) to \(last)") }
+        facts += Self.frequencies(youtubeRecords.map(\.channel)).prefix(5).map { "YouTube channel: \($0.text) (×\($0.count))" }
+        facts += Self.frequencies(mapsRecords.map(\.activityType)).map { "Maps activity: \($0.text) (×\($0.count))" }
+        facts += offMetaRecords.prefix(5).map { "Off-Meta event: \($0.company): \($0.activities.joined(separator: ", "))" }
+        if !facts.isEmpty { blocks.append(("Export metadata (observations, not identity claims)", facts)) }
+        guard !blocks.isEmpty else { return "" }
+        // Bytes are a conservative proxy, not a tokenizer. Generation retries
+        // with a smaller budget if the actual model context is exceeded.
+        let boundedBytes = min(maxBytes, 2999)
+        let budget = max(0, (boundedBytes - blocks.count * 2) / blocks.count)
+        let result = blocks.map { label, entries in
+            Self.bytePrefix(label + ": " + entries.joined(separator: "; "), limit: budget)
+        }.joined(separator: "\n\n")
+        return Self.bytePrefix(result, limit: boundedBytes)
+    }
+
+    private static func bytePrefix(_ text: String, limit: Int) -> String {
+        guard limit > 0 else { return "" }
+        if text.utf8.count <= limit { return text }
+        let bytes = Array(text.utf8.prefix(max(0, limit - 3)))
+        var end = bytes.count
+        while end > 0 {
+            if let prefix = String(bytes: bytes[..<end], encoding: .utf8) { return prefix + "…" }
+            end -= 1
+        }
+        return String(repeating: ".", count: min(3, limit))
+    }
+
 }
 
 // Identifies each tab so DeleteView can send the app back to Home after wiping data.
@@ -197,6 +252,8 @@ enum AppTab: Hashable {
 // If you try to update the UI from a background thread without this, the app can crash. This function prevents that automatically.
 
 class AppState: ObservableObject {
+
+    private(set) var dataRevision = UUID()
 
     @Published var activeTab: AppTab = .home
 
@@ -220,7 +277,22 @@ class AppState: ObservableObject {
     @Published var loadingMessage: String = ""
     @Published var errorMessage: String? = nil
 
+    func invalidateProfile() {
+        dataRevision = UUID()
+        persona = nil
+        selectedProfileCategory = nil
+        hasGeneratedProfile = false
+        hasCompletedScenario = false
+        hasCompletedPreSurvey = false
+        hasCompletedPostSurvey = false
+        selectedScenario = nil
+        isLoading = false
+        loadingMessage = ""
+    }
+
     func resetAll() {
+        invalidateProfile()
+
 
         // This function is called by the Delete Data screen at the end every participant session. It resets every single property back to its starting value (empty data, nil profile, all flags false).
         // It prepares the app for the next participant without needing to restart it.

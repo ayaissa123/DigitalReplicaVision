@@ -143,7 +143,7 @@ struct ProfileView: View {
                         .fill(green)
                         .frame(height: 1)
 
-                    Text(.init(category.content))
+                    Text(.init(ProfileOutput.display(category.content)))
                         .font(.body)
                         .lineSpacing(8)
                         .foregroundStyle(bodyGrey)
@@ -175,17 +175,21 @@ struct ProfileView: View {
     // MARK: - Generation
 
     private func generate() async {
+        let revision = appState.dataRevision
         appState.isLoading = true
-        defer { appState.isLoading = false }
+        defer { if appState.dataRevision == revision { appState.isLoading = false; appState.loadingMessage = "" } }
         do {
-            appState.persona = try await PersonaEngine.generatePersona(
+            let profile = try await PersonaEngine.generatePersona(
                 from: appState.participantData,
-                progress: { msg in appState.loadingMessage = msg }
+                progress: { msg in if appState.dataRevision == revision { appState.loadingMessage = msg } },
+                isCurrent: { appState.dataRevision == revision }
             )
+            guard appState.dataRevision == revision else { return }
+            appState.persona = profile
             appState.hasGeneratedProfile = true
             appState.selectedProfileCategory = appState.persona?.categories.first
         } catch {
-            appState.errorMessage = error.localizedDescription
+            if appState.dataRevision == revision { appState.errorMessage = error.localizedDescription }
         }
     }
 }

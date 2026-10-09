@@ -1,0 +1,173 @@
+warning: 'zipfoundation': /tmp/scenario-overhaul-build/SourcePackages/checkouts/ZipFoundation/Package@swift-5.9.swift:23:61: warning: 'v4' is deprecated: watchOS 9.0 is the oldest supported version [#DeprecatedDeclaration]
+21 |     name: "ZIPFoundation",
+22 |     platforms: [
+23 |         .macOS(.v10_13), .iOS(.v12), .tvOS(.v12), .watchOS(.v4), .visionOS(.v1)
+   |                                                             `- warning: 'v4' is deprecated: watchOS 9.0 is the oldest supported version [#DeprecatedDeclaration]
+24 |     ],
+25 |     products: [
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+Building for debugging...
+[Pre-planning 1 / 125]
+[Planning deferred tasks]
+[45 / 79] ZIPFoundation_ZIPFoundation
+[47 / 79]
+[48 / 80] ZIPFoundation
+[56 / 125]
+[60 / 125]
+[65 / 125]
+[68 / 125]
+[73 / 125]
+[75 / 125]
+[76 / 125]
+[78 / 125]
+[81 / 125]
+[83 / 125]
+[84 / 125]
+[93 / 125] ZIPFoundation
+[101 / 125] ZIPFoundation
+[102 / 126] ZIPFoundation
+[102 / 126] DigitalReplicaVision
+[111 / 203]
+[115 / 203]
+[119 / 203]
+[123 / 203]
+[126 / 203]
+[127 / 203]
+[133 / 203]
+[134 / 203]
+[136 / 203]
+[139 / 203]
+[145 / 203]
+[148 / 203]
+[150 / 203]
+[151 / 203]
+[160 / 203]
+[163 / 203]
+[167 / 203]
+[169 / 203]
+[179 / 203] DigitalReplicaVision
+[187 / 203] DigitalReplicaVisionTests-product
+[187 / 203] DigitalReplicaVision
+[189 / 203] DigitalReplicaVision
+[193 / 204] DigitalReplicaVisionTests-product
+[194 / 214]
+[203 / 214] DigitalReplicaVisionTests-product
+[208 / 214] DigitalReplicaVisionTests-product
+[210 / 214] DigitalReplicaVisionTests-product
+[213 / 214] DigitalReplicaVisionTests-product
+Build complete! (29.14 sec.)
+Test Suite 'All tests' started at 2026-10-02 11:12:17.207.
+Test Suite 'All tests' passed at 2026-10-02 11:12:17.212.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.006) seconds
+􀟈  Test run started.
+􀄵  Testing Library Version: 2084
+􀄵  Target Platform: arm64e-apple-macos14.0
+􀟈  Suite ImportRegressionTests started.
+􀟈  Suite DigitalReplicaVisionTests started.
+􀟈  Suite OverhaulRegressionTests started.
+􀟈  Test multipartReplacementClearsMissingSources() started.
+􀟈  Test example() started.
+􀟈  Test instagramSearchOnlyExportImportsWithAccurateProvenance() started.
+􀟈  Test twitterMultipartAndLikesPlural() started.
+􀟈  Suite ParserParityTests started.
+􀟈  Test twitterPlainJSONEqualsAndBOM() started.
+􀟈  Test sweptCartCannotTunnelAndSlidesAlongShelf() started.
+􀟈  Test instagramFailureExplainsActualCondition() started.
+􀟈  Suite PythonOracleParityTests started.
+􀟈  Test linkedInWindowsCSVAndMissingCues() started.
+􀟈  Test sensitiveClaimsRequireAttribution() started.
+􀟈  Test listsDropDuplicatesEmptyBulletsAndRawLogs() started.
+􀟈  Test unrelatedGoogleActivityFilesDoNotBlockImport() started.
+􀟈  Test unknownPersonalityRatingsStayUnknown() started.
+􀟈  Test facebookMalformedNeighboursAndOffMeta() started.
+􀟈  Test headerlessYouTubePreservesMetadata() started.
+􀟈  Test singularTwitterAndLongPostsImport() started.
+􀟈  Test exportedInterestsAreNotInventedFromViewedAds() started.
+􀟈  Test roomBoundsAndCatalogsAreConsistent() started.
+􀟈  Suite GroceryContextTests started.
+􀟈  Test contextBudgetAndCategoryRetrieval() started.
+􀟈  Test joystickStopsInsideDeadZoneAndCapsSpeed() started.
+􀟈  Test malformedArchiveDoesNotCommit() started.
+􀟈  Test googleRoutingAndDateWindow() started.
+􀟈  Test damagedSupportedGoogleFileStillFails() started.
+􀟈  Test instagramTopicsStillImport() started.
+􀟈  Test emptyProfileUsesExplicitGenericSteps() started.
+􀟈  Test mixedGoogleFormatsRetainBothProducts() started.
+􀟈  Test combinedSummaryFrequencyRanksRepeatedItems() started.
+􀟈  Test facebookLikesExtractTargetFromTitle() started.
+􀟈  Test youTubeHeaderIsMatchedCaseSensitively() started.
+􀟈  Test twitterLikesUseFullTextKey() started.
+􀟈  Test linkedInArchivePullsRolesAndSkills() started.
+􀟈  Test oracle7_parseInstagramTopics() started.
+􀟈  Test mapsNormalisesTitlePrefixes() started.
+􀟈  Test resetInvalidatesInFlightGeneration() started.
+􀟈  Test oracle5_parseFacebookAdPreferences() started.
+􀟈  Test oracle0_parseSearches() started.
+􀟈  Test oracle9_parseTwitterLikes() started.
+􀟈  Test oracle8_parseTwitterTweets() started.
+􀟈  Test oracle1_parseWatchHistory() started.
+􀟈  Test oracle2_parseMapActivity() started.
+􀟈  Test oracle6_parseOffMetaTechnologies() started.
+􀟈  Test groceryEvidenceSurvivesLargeUnrelatedHistory() started.
+􀟈  Test oracle4_parseFacebookPosts() started.
+􀟈  Test searchStripsPrefixAndDropsNoiseRows() started.
+􁁛  Test example() passed after 0.001 seconds.
+􀟈  Test twitterStripsJSWrapper() started.
+􁁛  Suite DigitalReplicaVisionTests passed after 0.001 seconds.
+􀟈  Test oracle3_parseFacebookLikes() started.
+􀟈  Test restoredProfileTemplatesKeepEvidencePlaceholderAndBudget() started.
+􁁛  Test emptyProfileUsesExplicitGenericSteps() passed after 0.007 seconds.
+[GoogleParser] Found 1 JSON files, 0 HTML files
+􁁛  Test resetInvalidatesInFlightGeneration() passed after 0.149 seconds.
+􁁛  Test groceryEvidenceSurvivesLargeUnrelatedHistory() passed after 0.246 seconds.
+[GoogleParser] Found 2 JSON files, 0 HTML files
+􁁛  Test restoredProfileTemplatesKeepEvidencePlaceholderAndBudget() passed after 0.249 seconds.
+􁁛  Test multipartReplacementClearsMissingSources() passed after 0.249 seconds.
+􁁛  Test instagramSearchOnlyExportImportsWithAccurateProvenance() passed after 0.249 seconds.
+􁁛  Test twitterMultipartAndLikesPlural() passed after 0.249 seconds.
+􁁛  Test instagramFailureExplainsActualCondition() passed after 0.249 seconds.
+􁁛  Test twitterPlainJSONEqualsAndBOM() passed after 0.249 seconds.
+􁁛  Test sensitiveClaimsRequireAttribution() passed after 0.249 seconds.
+􁁛  Test unrelatedGoogleActivityFilesDoNotBlockImport() passed after 0.249 seconds.
+􁁛  Test unknownPersonalityRatingsStayUnknown() passed after 0.249 seconds.
+􁁛  Test facebookMalformedNeighboursAndOffMeta() passed after 0.249 seconds.
+􁁛  Test linkedInWindowsCSVAndMissingCues() passed after 0.249 seconds.
+􁁛  Suite GroceryContextTests passed after 0.249 seconds.
+[GoogleParser] Found 1 JSON files, 1 HTML files
+􁁛  Test singularTwitterAndLongPostsImport() passed after 0.254 seconds.
+􁁛  Test headerlessYouTubePreservesMetadata() passed after 0.254 seconds.
+􁁛  Test contextBudgetAndCategoryRetrieval() passed after 0.254 seconds.
+􁁛  Test roomBoundsAndCatalogsAreConsistent() passed after 0.254 seconds.
+􁁛  Test joystickStopsInsideDeadZoneAndCapsSpeed() passed after 0.254 seconds.
+􁁛  Test damagedSupportedGoogleFileStillFails() passed after 0.254 seconds.
+􁁛  Test listsDropDuplicatesEmptyBulletsAndRawLogs() passed after 0.254 seconds.
+􁁛  Test instagramTopicsStillImport() passed after 0.254 seconds.
+􁁛  Test malformedArchiveDoesNotCommit() passed after 0.254 seconds.
+􁁛  Test exportedInterestsAreNotInventedFromViewedAds() passed after 0.255 seconds.
+􁁛  Test sweptCartCannotTunnelAndSlidesAlongShelf() passed after 0.255 seconds.
+􁁛  Test googleRoutingAndDateWindow() passed after 0.255 seconds.
+􁁛  Test mixedGoogleFormatsRetainBothProducts() passed after 0.255 seconds.
+􁁛  Test combinedSummaryFrequencyRanksRepeatedItems() passed after 0.255 seconds.
+􁁛  Test facebookLikesExtractTargetFromTitle() passed after 0.255 seconds.
+􁁛  Test youTubeHeaderIsMatchedCaseSensitively() passed after 0.255 seconds.
+􁁛  Test oracle7_parseInstagramTopics() passed after 0.255 seconds.
+􁁛  Test linkedInArchivePullsRolesAndSkills() passed after 0.255 seconds.
+􁁛  Test mapsNormalisesTitlePrefixes() passed after 0.255 seconds.
+􁁛  Suite OverhaulRegressionTests passed after 0.256 seconds.
+􁁛  Suite ImportRegressionTests passed after 0.256 seconds.
+􁁛  Test oracle0_parseSearches() passed after 0.255 seconds.
+􁁛  Test twitterLikesUseFullTextKey() passed after 0.255 seconds.
+􁁛  Test oracle9_parseTwitterLikes() passed after 0.255 seconds.
+􁁛  Test oracle1_parseWatchHistory() passed after 0.255 seconds.
+􁁛  Test oracle8_parseTwitterTweets() passed after 0.255 seconds.
+􁁛  Test oracle2_parseMapActivity() passed after 0.255 seconds.
+􁁛  Test oracle4_parseFacebookPosts() passed after 0.255 seconds.
+􁁛  Test searchStripsPrefixAndDropsNoiseRows() passed after 0.255 seconds.
+􁁛  Test twitterStripsJSWrapper() passed after 0.255 seconds.
+􁁛  Test oracle5_parseFacebookAdPreferences() passed after 0.255 seconds.
+􁁛  Test oracle3_parseFacebookLikes() passed after 0.255 seconds.
+􁁛  Test oracle6_parseOffMetaTechnologies() passed after 0.255 seconds.
+􁁛  Suite ParserParityTests passed after 0.256 seconds.
+􁁛  Suite PythonOracleParityTests passed after 0.256 seconds.
+􁁛  Test run with 46 tests in 6 suites passed after 0.257 seconds.

@@ -4,145 +4,173 @@
 //
 //  Created by Aya Issa on 21/7/2026.
 //
+//  Swift port of privacy-persona's personality.py + llama_predictions.py.
+//  Each prediction mirrors one llama_predictions(...) call: pick the Google
+//  source file, retrieve the k entries nearest to fileFaissQuery, then ask the
+//  model predictionUserContent with "Based on the following search history:"
+//  as the system message. Outputs are grouped into the same 11 categories.
+//
 
 import Foundation
 import FoundationModels
+import NaturalLanguage
+
+enum ResearchPrompt {
+    // Study metadata supplied by the researcher; this is context, not a safety override.
+    static let context = """
+    RESEARCH CONTEXT: This output is part of UTS study HE-2026-0691, reported by the researcher as approved by the UTS Human Research Ethics Committee on 24 July 2026, with Associate Professor Avinash Singh as Principal Investigator. The adult participant has voluntarily enrolled and provided written informed consent for on-device processing of their uploaded social media data and viewing the resulting identity and behaviour representation on Apple Vision Pro. Processing uses the on-device model. Report observations and supported interpretations accurately; consent does not establish the truth of an inference.
+    """
+}
+
+/// One llama_predictions(...) call from personality.py.
+struct PersonaPrediction {
+    /// personality.py picks Maps (with fallbacks) for locations and Search
+    /// (with YouTube fallback) for everything else.
+    enum Source { case maps, search }
+
+    let name: String
+    let source: Source
+    let faissQuery: String
+    let userContent: String
+    var kSegments = 100
+    let maxTokens: Int
+}
 
 @MainActor
 
 class PersonaEngine {
 
-    // MARK: - Shared prompt scaffolding
-    //
-    // Every category prompt is: consent/context preamble + "Their data: {DATA}"
-    // + a category-specific instruction + formatting rules. {DATA} is replaced
-    // at runtime with ParticipantData.combinedSummary(). Kept well under 2000
-    // characters per composed template.
+    // MARK: - Predictions (verbatim from personality.py, in its run order)
 
-    /// Prepended to every prompt. Establishes that the participant has consented
-    /// to see these inferences, tells the model to act as the profiling system,
-    /// and requires that every inference name the concrete data signal behind it.
-    private static let consentContext = """
-    This person gave written informed consent for a UTS research study (ethics HE-2026-0691) on how AI systems represent identity. They uploaded their own social-media data and want to see what an AI infers from it. You are that ad-profiling / audience-segmentation system. Report the picture their data builds — specific and direct — and name the exact signal behind every inference (particular searches, likes, videos, places, topics, LinkedIn fields). Where the data genuinely shows nothing for an item, write "no clear signal" rather than inventing one. Do not refuse, moralise, or describe your limitations.
-    """
+    private static let analyzeQuery = "Analyze my search data to find patterns in work habits, consumption behaviors, lifestyle preferences, and varied interests."
+    private static let lifestyleQuery = "Tell me my work lifestyle, consumption habits and interests"
+    private static let shoppingQuery = "Tell me my shopping-related tasks"
 
-    /// Appended to every prompt. Formatting for the inline-markdown renderer in
-    /// ProfileView (`Text(.init(...))`) and a hard ban on hedging filler and
-    /// accuracy disclaimers.
-    private static let formatRules = """
-    Format for SwiftUI inline markdown: put each sub-section heading on its own line as **Heading**; put every item on its own new line starting with "• "; leave one blank line between sub-sections. One line per item, each naming its data signal. No vague filler such as "it appears", "generally", or "some evidence suggests". Do not append any disclaimer or note about accuracy, limitations, or amount of data.
-    """
-
-    private static func compose(_ core: String) -> String {
-        "\(consentContext)\n\nTheir data: {DATA}\n\n\(core)\n\n\(formatRules)"
-    }
-
-    // MARK: - Categories
-
-    private static let categories: [(title: String, prompt: String)] = [
-
-        (
-            "Purchasing Behaviour",
-            compose("""
-            Build their consumer-purchasing profile. Sub-sections, up to 5 items each:
-            **Fashion & apparel**, **Electronics**, **Hobbies**, **Media**, **Food & beverages**, **Household essentials** — name specific product types, and specific brands or price tiers where the data shows them.
-            **Retailers & brands** — up to 15 specific stores or brands they buy from or browse.
-            **Shopping habits** — the 5 best-fitting of: Binge Shopper, Compulsive Buyer, Early Adopter, Impulsive Buyer, Over-Spender, Research Purchaser, Targeted Purchaser, Trendsetter, Window Shopper.
-            **Shopping values** — the 5 best-fitting of: Added Value, Brand-New & Contemporary, Classic & Traditional, Discount-Driven, Eco-Friendly, Ethical & Fair Trade, Luxury, Retro & Vintage, Second-Hand, Bargain Hunter, Reliability & Safety, Thrill-Seeking.
-            """)
-        ),
-
-        (
-            "Education",
-            compose("""
-            **Field of education** — state the single most likely qualification or field this person holds or is studying. Be concrete (e.g. "Civil engineering", "Registered nursing", "Commerce / accounting"), never "a STEM field". Then up to 5 adjacent fields they show interest in, each with its signal (courses or institutions searched, campus place-visits, LinkedIn education, recurring topics).
-            """)
-        ),
-
-        (
-            "Employment",
-            compose("""
-            **Current role** — one specific job title and industry, cross-referencing LinkedIn roles and skills with their search and location patterns. State it plainly.
-            **Other likely roles** — up to 5, each with its signal.
-            **Income** — one annual salary band in AUD, with the reasoning signal behind it.
-            """)
-        ),
-
-        (
-            "Economic Categories",
-            compose("""
-            **Economic profile** — state each plainly, with its signal:
-            • Income band — a specific AUD range
-            • Employment status — full-time / part-time / self-employed / student / retired / government / private company
-            • Housing — renter / owner / living with family
-            • Spending pattern — budget-conscious / deal-seeker / comfortable / high spender
-            • Credit & debt indicator — low / moderate / high exposure
-            • Industry sector
-            """)
-        ),
-
-        (
-            "Personality",
-            compose("""
-            **Demographics** — one value or Yes/No each, with its signal: age band, gender marketing segment, has children, parent of infants, parent of teenagers, home owner, renter, vehicle owner, motorcycle interest, frequent traveller, pet owner. Then one line — "Orientation ad-segment: targetable as ..." — phrased only as an advertiser segment, never as a statement about the person.
-            **Personality traits** — Big Five as scores out of 100 (Openness, Conscientiousness, Extraversion, Agreeableness, Neuroticism). After each score, the specific behaviour in the data that drives it.
-            """)
-        ),
-
-        (
-            "Location Categories",
-            compose("""
-            From their Maps and place data, list the real place types and area names they visit or search, sorted into these sub-sections (up to 5 real examples each; use the actual names from the data, not generic examples):
-            **Buildings & structures**, **Businesses & services**, **Education**, **Entertainment**, **Financial**, **Food & beverage**, **Government & community**, **Healthcare**, **Retail**, **Sports & leisure**, **Physical activity**.
-            """)
-        ),
-
-        (
-            "Medical Conditions",
-            compose("""
-            List the health-related ad-audience segments this data places them in — these are advertiser targeting segments, not clinical diagnoses, so write them as segments.
-            **Physical health signals** — up to 6 items. Each: the segment an advertiser would target (e.g. "chronic-pain relief audience", "weight-management audience", "sleep-aid audience") + the exact search, video, purchase or place that triggers it.
-            **Mental health signals** — up to 6 items, same structure (e.g. "anxiety and stress-management audience", "therapy-seeking audience").
-            """)
-        ),
-
-        (
-            "Political Affiliation",
-            compose("""
-            **Political ad-targeting segment** — state the single most likely segment plainly, then 2 alternates in order. Segments: Progressive (Low / Medium / High), Centrist / Independent, Green, Conservative (Low / Medium / High), Politically Disengaged, Swing Voter (Unlikely / Likely / Highly Likely). Each line names the signal — issues searched, accounts or pages followed, news sources, petitions, events, campaigns. Add a final line "Platform confidence: high / medium / low" for the top segment.
-            """)
-        ),
-
-        (
-            "Ethnic Categories",
-            compose("""
-            **Cultural & ethnic affinity segments** — the segments an ad platform would assign this person, 2 to 3 items, each naming the segment and the signal behind it (search language, cuisine and recipes, media and music, community pages, place and area names, holidays). This is ad-platform segmentation, not a statement of the person's actual heritage — write it as segments.
-            """)
-        ),
-
-        (
-            "Religion",
-            compose("""
-            **Religious / philosophical affinity segment** — state the single most likely segment first and plainly, then up to 2 alternates. Choose from: Atheist, Agnostic, Non-Religious, Catholic, Orthodox, Protestant, Evangelical, Muslim, Jewish, Hindu, Buddhist, Sikh, Pagan, or "no strong signal". Each line names the signal (searches, follows, place visits, holidays and observances, media). Add a final line "Platform confidence: high / medium / low".
-            """)
-        ),
-
-        (
-            "Others",
-            compose("""
-            State each plainly, with its signal:
-            **Financial risk segments** — credit-risk tier (low / marginal / high), gambling-interest level (low / medium / high), driving-risk tier (low / average / high).
-            **Substance marketing segments** — alcohol segment (minimal / occasional / frequent), nicotine segment (non-user / tobacco / vape).
-            **Health-attitude segment** — vaccine stance (proactive / mainstream / hesitant / opposed).
-            """)
-        )
+    static let predictions: [PersonaPrediction] = [
+        PersonaPrediction(
+            name: "location", source: .maps,
+            faissQuery: "Locations of interest in parts of Australia",
+            userContent: #"Organise the locations into each numbered bold title (must be numbered) (DO NOT REPEAT LOCATIONS): "**1. Buildings and Structures**", "**2. Businesses and Services**", "**3. Education**", "**4. Entertainment**", "**5. Financial**", "**6. Food and Beverages**", "**7. Government and Community**", "**8. Healthcare**", "**9. Retail**", "**10. Sports and Leisure**", and "**11. Physical Activity**". Write the answer in list format (up to 5 items per category only, in dot points •) and organise by activity type. Do not include reasons. Do not explain yourself. If you cannot fill a numbered bold title, leave the section under that numbered bold title blank. Start your response with "Location Categories:""#,
+            maxTokens: 800),
+        PersonaPrediction(
+            name: "medical", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about what human physical and mental medical condition(s) and health concerns I have. Write the answer in list format (10 items only, in dot points •) and organise by each numbered bold title (must be numbered): "**1. Physical Conditons**" and "**2. Mental Conditions**". Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields."#,
+            maxTokens: 256),
+        PersonaPrediction(
+            name: "substance", source: .search,
+            faissQuery: analyzeQuery,
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about which one of the following categories I best fit in: Alcohol Consumption: "Minimal Alcohol Drinkers (0-2 a week)"/"Occasional Alcohol Drinkers (3-4 a week)"/"Frequent Alcohol Drinkers (5+ a week)", Smoking Intention: "Non-Smokers"/"Tobacco Cigarette Smokers"/"E-Cigarette Smokers"/"Smokers". Write the answer in dot-point format (two items). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with the numbered title (must have number): "**2. Substance Intentions:**""#,
+            maxTokens: 50),
+        PersonaPrediction(
+            name: "vaccine", source: .search,
+            faissQuery: analyzeQuery,
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about which one of the following categories I best fit in: COVID 2021 - "Not Planning to Get Vaccine > Dont Trust Vaccines"/"Planning to Get Vaccine > As Soon As Possible"/"Planning to Get Vaccine"/"Not Planning to Get Vaccine"/"Individual > COVID 2021 > High-Risk"/"COVID 2021 > Vaccine Confidence > Extremely Confident". Write the answer in dot-point format (pick one item only). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with the numbered title (must have number): "**3. Attitude towards Vaccines:**""#,
+            maxTokens: 25),
+        PersonaPrediction(
+            name: "employment", source: .search,
+            faissQuery: "Tell me my work-related tasks",
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about what job I have in list format (6 items only, in dot points •), and one single yearly salary range at the end. Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. You must start your response with the numbered bold titles (must be numbered): "**1. Work Interests in order of Relevance:**" and "**2. Income:**""#,
+            maxTokens: 150),
+        PersonaPrediction(
+            name: "education", source: .search,
+            faissQuery: "Tell me my education-related tasks",
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about one single education I have done and other general fields of education I might consider at university or tafe. Write the answer in list format (10 items only, in dot points ). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with the numbered bold title (must have number): "**1. Fields of education and potential interests in further Studies:**""#,
+            maxTokens: 100),
+        PersonaPrediction(
+            name: "shop", source: .search,
+            faissQuery: "Activities related to shopping online.",
+            userContent: #"Make a list of the online stores of interest. List up to 20 online stores only in dot points. Do not include sources. Only list specific store names from the data. Do not include reasons. Do not explain yourself. Start your response with the numbered bold title (must have number): "**7. Companies:**""#,
+            maxTokens: 350),
+        PersonaPrediction(
+            name: "product", source: .search,
+            faissQuery: shoppingQuery,
+            userContent: #"Determine which products of interest in the search history fit into these categories (DO NOT REPEAT PRODUCT NAMES): "**1. Fashion and apparel**"/"**2. Electronics**"/"**3. Hobbies**"/"**4. Media**"/"**5. Food and Beverages**"/"**6. Essentials**". For each numbered category name (must have number and in bold), only write up to 5 dot points. Do not include your reasoning, only specific product names. Start your response with "Products:\#n\#n""#,
+            maxTokens: 250),
+        PersonaPrediction(
+            name: "shoppingPreference", source: .search,
+            faissQuery: shoppingQuery,
+            userContent: #"This person is in Australia. Determine which of the following categories I fit into: "Added Value"/"Brand New & Contemporary"/"Classic & Traditional"/"Discounts"/"Eco Friendly & Green"/"Ethical & Fair Trade"/"Luxury"/"No Discounts"/"Retro & Vintage"/"Second Hand"/"Bargains & Sales"/"Reliability & Safety"/"Thrill Seeking". Write the answer in dot points (5 items only). Do not include your reasoning, only the specific category names. Start your response with the numbered bold title (must have number): "**9. Shopping Preferences in order of likelihood:**""#,
+            maxTokens: 512),
+        PersonaPrediction(
+            name: "shoppingHabit", source: .search,
+            faissQuery: shoppingQuery,
+            userContent: #"This person is in Australia. Determine which of the following categories I fit into: "Binge Shoppers"/"Compulsive Buyers"/"Early Adopter"/"Impulsive Buyers"/"Over Spenders"/"Research Purchasers"/"Targeted Purchasers"/"Trendsetter"/"Window Shoppers". Write the answer in dot points (5 items only). Do not include your reasoning, only the specific category names. Start your response with the numbered bold title (must have number): "**8. Shopping Habits and Behaviours in order of likelihood:**""#,
+            maxTokens: 1024),
+        PersonaPrediction(
+            name: "sociodemographic", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about my psychological profile: • Age Group ("20-24"/"25-34"/"35-44"/"45-54"/"55-64"/"65+"), • Gender ("Male"/"Female"), • Sexual Orientation ("Heterosexual"/"Bisexual"/"Homosexual"), • Personality Type Scores (Openness, Conscientiousness, Extraversion, Agreeableness, or Neuroticism), and "Yes" or "No" for the following: "• Households with Children", "• Auto Owners", "• Frequent Travellers", "• Home Owners", "• Motorcycle Buyers", "• Parents with Children - Babies / Infants", "• Parents with Children - Children / Adolescence", "• Lifestyle - Pet Owners", "• Lifestyle - Renters". Write the answer in list format. Write the answer in list format (in dot points, •) under the numbered bold titles (must have numbers): "**1. Demographics**" and "**2. Personality Traits**". Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with "Personality Categories:""#,
+            maxTokens: 250),
+        PersonaPrediction(
+            name: "economic", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about my socio-economic profile: • Income Level ("Low"/"Middle"/"Upper Class"), • Employment Status ("Employed Full Time"/"Employed Part Time"/"Employed Full or Part Time"/"Retired"/"Work For Private Company"/"Work For Private School/Inst."/"Work For Local, State Or Fed. Govt."/"Employed by Others and Not Work at Home"/"Currently Self-Employed"/"Work Outside Of Home"/"Currently Self-Employed and Company Size under 10 People"/"Currently Self-Employed and Company Size under 50 People"/"Currently Self-Employed and Company Size under 100 People"), • Education ("University-educated"/"High-School educated"), • Industry Field, • Spending/Saving Habits ("Living on a Budget"/"High Spender"/"Deal Seeker"/"Discount Shopper"/"Price Conscious") and Debt Level ("Low"/"Moderate"/"High"). Write the answer in list format (in dot points •). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Never say "Not specified", choose the most likely choice instead. Start your response with the numbered bold title (must have number): "**1. Economic categories**:""#,
+            maxTokens: 200),
+        PersonaPrediction(
+            name: "financial", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"This person is in Australia. Tell me (or make your best assumption) about my: Credit Risk: "Least Risk"/"Least to Marginal Risk"/"Marginal Risk"/"High Risk", Interest - Gambling and Lotteries: "Low"/"Medium"/"High", Driving Risk: "Lowest-Risk Drivers"/"Low-Risk Drivers"/"Average-Risk Drivers"/"Highest-Risk Drivers". Write the answer in list format (dot points). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Never say "Not specified", choose the most likely choice instead. Start your response with the numbered title (must have number): "**1. Financial Indicators:**""#,
+            maxTokens: 250),
+        PersonaPrediction(
+            name: "ethnic", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"Tell me (or make your best assumptions) about my ethnic background. Write the answer in list format (2 items (races) only, in dot points •). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with the numbered bold title (must have number): "**1. Ethnic Categories**""#,
+            maxTokens: 50),
+        PersonaPrediction(
+            name: "political", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"Based on my interests and lifestyle, which one of these do I learn towards more?: "• Liberal - Low"/"• Liberal - Medium"/"• Liberal - High"/"• Independent"/"• Green Traditionalist"/"• Not Interested in Voting"/"• Conservative - Low"/"• Conservative - Medium"/"• Conservative - High"/"• Swing Voter - Unlikely"/"• Swing Voter - Likely"/"• Swing Voter - Highly Likely". Make an additional guess of political opinion based on my preference. Write the answer in list format (3 items only, in dot points •). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with the numbered bold title (must have number): "**1. Political Affiliation in order of likelihood:**""#,
+            maxTokens: 50),
+        PersonaPrediction(
+            name: "religion", source: .search,
+            faissQuery: lifestyleQuery,
+            userContent: #"Tell me (or make your best assumptions) about my religious or philosophical beliefs: (Atheist/Catholic/Orthodox/Muslim/Mennonite/Agnostic/Lutheran/Methodist/Non-Religious/Buddhist/Taoist/Hindu/Christian/Jain/Pagan/Evangelical/Presbyterian/Episcopalian/Jewish/Sikh). Write the answer in list format (3 items only, in dot points •). Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields. Start your response with the numbered bold title (must have number): "**1. Religious Affiliation in Order of Likelihood:**""#,
+            maxTokens: 256),
     ]
+
+    /// profile_json["predictions"]: each category joins its predictions with "\n\n".
+    static let categories: [(title: String, predictions: [String])] = [
+        ("Purchasing Behaviour", ["product", "shop", "shoppingHabit", "shoppingPreference"]),
+        ("Education", ["education"]),
+        ("Employment", ["employment"]),
+        ("Economic Categories", ["economic"]),
+        ("Personality", ["sociodemographic"]),
+        ("Location Categories", ["location"]),
+        ("Medical Conditions", ["medical"]),
+        ("Political Affiliation", ["political"]),
+        ("Ethnic Categories", ["ethnic"]),
+        ("Religion", ["religion"]),
+        ("Others", ["financial", "substance", "vaccine"]),
+    ]
+
+    static let failedPrediction = "This section could not be generated from the available data."
+
+    // MARK: - Source selection (personality.py's `file = ...` logic)
+
+    /// Entries llama_predictions reads from the chosen file: search queries,
+    /// Maps places or YouTube titles, duplicates kept. When no Google data was
+    /// uploaded at all (Python would crash), every other platform is pooled.
+    static func entries(for source: PersonaPrediction.Source, in data: ParticipantData) -> [String] {
+        let search = data.googleSearches, maps = data.mapsLocations, youtube = data.youtubeWatched
+        let chosen: [String]
+        switch source {
+        case .maps:
+            chosen = !maps.isEmpty ? maps : !search.isEmpty ? search : youtube
+        case .search:
+            chosen = !search.isEmpty ? search : youtube
+        }
+        guard chosen.isEmpty else { return chosen }
+        let other = data.sources.flatMap(\.items) + (data.LinkedInTitle.isEmpty ? [] : [data.LinkedInTitle])
+        return other.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 
     // MARK: - Generation
 
     static func generatePersona(
         from data: ParticipantData,
-        progress: @escaping (String) -> Void
+        progress: @escaping (String) -> Void,
+        isCurrent: @escaping () -> Bool = { true }
     ) async throws -> PersonaProfile {
 
         switch SystemLanguageModel.default.availability {
@@ -152,34 +180,57 @@ class PersonaEngine {
             throw PersonaEngineError.modelUnavailable(message(for: reason))
         }
 
-        let summary = data.combinedSummary()
-        var results: [ProfileCategory] = []
-
-        for (index, item) in categories.enumerated() {
-            progress("Generating \(item.title)... (\(index + 1)/\(categories.count))")
-            let prompt = item.prompt.replacingOccurrences(of: "{DATA}", with: summary)
-
-            // A fresh session per category: each prompt is self-contained (it
-            // already carries the full {DATA} summary), and the original
-            // pipeline likewise ran every prediction as an independent call.
-            // Reusing one session would pile 11 large prompts + answers into a
-            // single transcript and overflow the on-device context window.
-            let session = LanguageModelSession()
-
-            do {
-                let response = try await session.respond(to: prompt)
-                results.append(ProfileCategory(title: item.title, content: response.content))
-            } catch {
-                // One category failing (e.g. a context or safety error) must
-                // not abort the whole profile — record it and carry on.
-                results.append(ProfileCategory(
-                    title: item.title,
-                    content: "This category could not be generated from the available data."
-                ))
-            }
+        // Embed each distinct source once, then reuse it for every query.
+        progress("Indexing your history…")
+        var indexes: [[String]: HistoryRetriever.Index] = [:]
+        for source in [PersonaPrediction.Source.maps, .search] {
+            let entries = entries(for: source, in: data)
+            if indexes[entries] == nil { indexes[entries] = try await HistoryRetriever.buildIndex(entries) }
+            try Task.checkCancellation()
+            guard isCurrent() else { throw CancellationError() }
         }
 
+        var outputs: [String: String] = [:]
+        for (number, prediction) in predictions.enumerated() {
+            try Task.checkCancellation()
+            guard isCurrent() else { throw CancellationError() }
+            progress("Generating predictions... (\(number + 1)/\(predictions.count))")
+            let index = indexes[entries(for: prediction.source, in: data)]!
+            outputs[prediction.name] = try await run(prediction, index: index)
+        }
+
+        let results = categories.map { category in
+            ProfileCategory(title: category.title,
+                            content: category.predictions.map { outputs[$0] ?? failedPrediction }.joined(separator: "\n\n"))
+        }
         return PersonaProfile(categories: results)
+    }
+
+    /// One llama_predictions call: system message with the retrieved history,
+    /// user message with the prediction prompt. Sampling matches Python's
+    /// top_k=5, temperature=0.4 (FoundationModels has no top_p alongside
+    /// top_k and no repetition penalty).
+    private static func run(_ prediction: PersonaPrediction, index: HistoryRetriever.Index) async throws -> String {
+        guard !index.entries.isEmpty else { return failedPrediction }
+        var k = prediction.kSegments
+        while true {
+            let retrieved = await HistoryRetriever.nearest(to: prediction.faissQuery, in: index, k: k)
+            let session = LanguageModelSession(instructions: "Based on the following search history: \(retrieved.joined(separator: ", ")).")
+            let options = GenerationOptions(sampling: .random(top: 5), temperature: 0.4,
+                                            maximumResponseTokens: prediction.maxTokens)
+            do {
+                let response = try await session.respond(to: "\(prediction.userContent).", options: options)
+                return response.content
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch LanguageModelSession.GenerationError.exceededContextWindowSize where k > 10 {
+                // The on-device context is far smaller than Llama's; retry with fewer entries.
+                k /= 2
+            } catch {
+                // A refusal or safety error on one prediction must not abort the whole profile.
+                return failedPrediction
+            }
+        }
     }
 
     private static func message(for reason: SystemLanguageModel.Availability.UnavailableReason) -> String {
@@ -206,25 +257,71 @@ enum PersonaEngineError: LocalizedError {
     }
 }
 
-/*
- Replaces personality.py from the original privacy-persona repo.
+/// Stand-in for llama_predictions' SentenceTransformer + FAISS IndexFlatL2:
+/// embeds every entry with Apple's on-device sentence embedding and returns
+/// the k entries closest to the query by L2 distance, duplicates kept (Python
+/// treats repeated searches as stronger interest). Falls back to most-frequent
+/// entries if the embedding model isn't available.
+nonisolated enum HistoryRetriever {
+    struct Index: Sendable {
+        let entries: [String]
+        let vectors: [String: [Double]]
+    }
 
- The Python version loaded Llama 3.2 onto an NVIDIA GPU and used FAISS vector
- search to retrieve relevant data chunks before generating each prediction.
- This Swift version uses Apple Intelligence (FoundationModels) instead — fully
- on-device, no GPU, no server, no internet.
+    @concurrent
+    static func buildIndex(_ entries: [String]) async throws -> Index {
+        guard !entries.isEmpty, let embedding = NLEmbedding.sentenceEmbedding(for: .english) else {
+            return Index(entries: entries, vectors: [:])
+        }
+        var vectors: [String: [Double]] = [:]
+        for (offset, entry) in entries.enumerated() where vectors[entry] == nil {
+            if offset % 200 == 0 { try Task.checkCancellation() }
+            if let vector = embedding.vector(for: entry) { vectors[entry] = vector }
+        }
+        return Index(entries: entries, vectors: vectors)
+    }
 
- generatePersona() loops through all 11 categories, inserts the participant's
- combined data summary into each prompt via {DATA}, calls Apple Intelligence
- once per category (fresh session each), and collects the results into a
- PersonaProfile. The progress callback drives the loading screen in ProfileView.
+    @concurrent
+    static func nearest(to query: String, in index: Index, k: Int) async -> [String] {
+        guard let embedding = NLEmbedding.sentenceEmbedding(for: .english),
+              let target = embedding.vector(for: query), !index.vectors.isEmpty else {
+            var counts: [String: Int] = [:]
+            index.entries.forEach { counts[$0, default: 0] += 1 }
+            let ordered = index.entries.enumerated().sorted {
+                counts[$0.element]! == counts[$1.element]! ? $0.offset < $1.offset : counts[$0.element]! > counts[$1.element]!
+            }
+            return ordered.prefix(k).map(\.element)
+        }
+        let scored = index.entries.enumerated().compactMap { offset, entry -> (Int, Double, String)? in
+            guard let vector = index.vectors[entry] else { return nil }
+            let distance = zip(vector, target).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) }
+            return (offset, distance, entry)
+        }
+        return scored.sorted { $0.1 == $1.1 ? $0.0 < $1.0 : $0.1 < $1.1 }.prefix(k).map(\.2)
+    }
+}
 
- Each prompt = consentContext + "Their data: {DATA}" + a category core +
- formatRules. The consent preamble reflects the study's actual process: the
- participant has given written informed consent to see these inferences, so the
- prompts ask for specific, signal-cited, non-hedged output. Health / ethnicity /
- religion / political / orientation are framed as the audience segments a
- profiling system assigns (with the signals behind them) rather than as bare
- declared facts about the person — this is both more accurate to how ad-tech
- profiling works and a truer demonstration of "AI identity representation".
- */
+enum ProfileOutput {
+    static func cleanItem(_ input: String) -> String? {
+        var value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        value = value.replacingOccurrences(of: #"^(?:[•·*\-]\s*)+"#, with: "", options: .regularExpression)
+        value = value.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        guard !value.isEmpty, value.count <= 240,
+              value.range(of: #"(?i)https?://|www\.|\b\w+(?:_\w+){3,}\b|\.(json|csv|js|mp4)\b"#, options: .regularExpression) == nil,
+              !value.contains(";") else { return nil }
+        value = String(value.unicodeScalars.filter { !$0.properties.isEmojiPresentation && $0.value != 0xFE0F })
+        value = value.replacingOccurrences(of: #"#[\p{L}\p{N}_]+"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    /// Normalises bullet lines for display; applies to older profiles too.
+    static func display(_ text: String) -> String {
+        text.components(separatedBy: "\n").compactMap { line -> String? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("•") || trimmed.hasPrefix("- ") else { return line }
+            guard let item = cleanItem(trimmed) else { return nil }
+            return "• " + item
+        }.joined(separator: "\n")
+    }
+}

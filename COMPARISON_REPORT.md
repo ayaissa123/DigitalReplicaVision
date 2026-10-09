@@ -1,311 +1,104 @@
-# Digital Replica (visionOS) vs. privacy-persona (Python/React) — Comparison Report
+# Digital Replica vs privacy-persona
 
-**Study:** UTS HE-2026-0691 — AI identity & privacy
-**Original:** `privacy-persona` — FastAPI + Llama 3.2 (3B‑Instruct, 4‑bit, CUDA) + FAISS RAG + React/Electron
-**Reimplementation:** `DigitalReplicaVision` — SwiftUI + RealityKit + FoundationModels (`LanguageModelSession`), fully on‑device
-**Date:** 2026‑08‑31
+Study: UTS HE-2026-0691. Audit and changes: 6 September 2026.
 
-This report covers a file‑by‑file comparison of the two implementations and the
-changes made so the visionOS app is a faithful reimplementation of the original
-system. Architecture was **not** changed: SwiftUI / RealityKit / FoundationModels,
-no external services, no network calls outside `LanguageModelSession`.
+## Scope and provenance
 
----
+Changes were made in `/Users/ayaissa/Desktop/App`, preserving its current UI and immersive implementation. `App.zip` is an older snapshot: 10 of its 20 Swift/Markdown source files differ from the starting folder. The current folder already included an earlier report and some parity fixes; this report supersedes its unverified claims.
 
-## 1. What matched correctly
+Cloning `https://github.com/digital-replica/privacy-persona` failed with authentication errors, including with the credential helper disabled. Therefore this comparison uses the supplied `privacy-persona-main` folder: all 46 Python/JavaScript/JSX/Markdown files in its ZIP matched that folder. **The current GitHub HEAD was not verified.** Main references: all parser modules, `personality.py`, `llama_predictions.py`, backend routes/model code, React upload/display/prediction components, README, and the repository's developer and data-download PDFs. The assessment PDF provides study context, not authority to change the requested scope.
 
-### Profile categories — all 11 present, correctly named, correct order
+## What matched
 
-| # | `personality.py` → `profile_json["predictions"]` | `PersonaEngine.categories` |
-|---|---|---|
-| 1 | Purchasing Behaviour | Purchasing Behaviour |
-| 2 | Education | Education |
-| 3 | Employment | Employment |
-| 4 | Economic Categories | Economic Categories |
-| 5 | Personality | Personality |
-| 6 | Location Categories | Location Categories |
-| 7 | Medical Conditions | Medical Conditions |
-| 8 | Political Affiliation | Political Affiliation |
-| 9 | Ethnic Categories | Ethnic Categories |
-| 10 | Religion | Religion |
-| 11 | Others | Others |
+All five platform integrations already existed in the current folder. Google combines three Python parsers, making seven platform parser modules in Python versus five main Swift parser files. Twitter already had an upload slot. All 11 profile titles matched, in order:
 
-The Python version combines 14 Llama calls into these 11 entries (Purchasing
-Behaviour = product + companies + shopping‑habits + shopping‑preferences; Others =
-financial + substance + vaccine). The Swift version issues 11 calls, each with the
-sub‑sections merged into one prompt. Section headings, option lists and
-"start your response with…" anchors are preserved so the existing markdown
-section‑splitting in `ProfileView` / the immersive panel still works.
+Purchasing Behaviour; Education; Employment; Economic Categories; Personality; Location Categories; Medical Conditions; Political Affiliation; Ethnic Categories; Religion; Others.
 
-### Prompt intent — faithfully adapted
+Existing matches included Search noise filtering, Maps title normalization, positive Facebook reaction selection (`LIKE`, `HAHA`, `WOW`, `LOVE`), Facebook first-post extraction, nested ad preferences, Instagram `Name.value`, and Twitter's distinct `full_text`/`fullText` keys. Home, uploading, category viewing and in-memory deletion were present. SwiftUI, RealityKit, FoundationModels and existing AppState properties remain. No network client or external AI service was added.
 
-All 11 prompts carry the same task, the same numbered bold sub‑headings, the same
-categorical option lists and the same "no disclaimers / no sources / dot points
-only" formatting constraints as the `predictionUserContent` strings in
-`personality.py`. Where the Swift prompts deliberately differ is **ethical
-framing**: the sensitive categories (Medical, Political, Ethnic, Religion,
-Sexual Orientation, "Others") are phrased as *tentative, possibility‑framed
-inferences an ad‑profiling algorithm might make* ("may relate to", "could
-suggest") rather than as determinations. This is an intentional, defensible
-change for an ethics‑approved study and was left in place.
+## Parser and import corrections
 
-### Parsers — structurally faithful
-
-| Source | Python | Swift | Status |
-|---|---|---|---|
-| Google Search | `search_parser.parseSearches` | `GoogleParser.parseSearches` | ✅ (fixed, see §3) |
-| YouTube | `youtube_parser.parseWatchHistory` | `GoogleParser.parseYoutube` | ✅ (fixed — was broken, see §3) |
-| Google Maps | `maps_parser.parseMapActivity` | `GoogleParser.parseMaps` | ✅ (fixed, see §3) |
-| Facebook likes | `facebook_parser.parseFacebookLikes` | `FacebookParser.parseLikes` | ✅ (regex aligned) |
-| Facebook posts | `facebook_parser.parseFacebookPosts` | `FacebookParser.parsePosts` | ✅ |
-| Facebook ad prefs | `facebook_parser.parseFacebookAdPreferences` | `FacebookParser.parseAdPreferences` | ✅ (matches nested `label_values → dict → dict → value`) |
-| Off‑Facebook | `facebook_parser.parseOffMetaTechnologies` | `FacebookParser.parseOffMeta` | ✅ (company name only; Python also keeps first event type — see §2) |
-| Instagram topics | `instagram_parser.parseInstagramTopics` | `InstagramParser.parseTopics` | ✅ (and safer — Swift won't crash on a missing `string_map_data`) |
-| Twitter tweets | `twitter_parser.parseTwitterTweets` (`full_text`) | `TwitterParser.parseTweets` | ✅ (fixed wrapper stripping, see §3) |
-| Twitter likes | `twitter_parser.parseTwitterLikes` (`fullText`) | `TwitterParser.parseLikes` | ✅ |
-
-`combinedSummary()` in `ParticipantData` is the Swift stand‑in for
-`mega_parser.py` + the FAISS retrieval step — see §4.
-
-### Other screens
-
-| Original screen | visionOS |
+| Source | Discrepancy and implemented correction |
 |---|---|
-| Home | `HomeView` ✅ |
-| Load Data / Upload | `UploadView` ✅ |
-| Your Full Profile | `ProfileView` ✅ |
-| Delete Data (`/wipe_data/`) | `DeleteView` + `AppState.resetAll()` ✅ |
-| Immersive scenarios | `ScenariosMenuView` / `ImmersiveExperienceView` — new, headset‑only, as designed ✅ |
+| Google Search | Text extraction matched, but timestamps were discarded. Added structured records alongside existing string arrays. |
+| YouTube | Python does **not** require a header; Swift did. Now accepts headerless records and retains channel/timestamp. Archive routing prevents Search/Maps titles being misclassified. Both implementations exclude titles containing an HTTP(S) URL anywhere, not just bare URLs. |
+| Maps | Retains `activity_type` and timestamp; preserves Python's case-sensitive notification rule. Model evidence now attaches activity type to place text so directions are not automatically described as visits. |
+| Facebook | Multipart JSON files are concatenated. Keeps first off-Meta event type alongside company names. Supports named array wrappers and tolerates malformed neighbouring elements. Existing text-array interfaces remain. |
+| Instagram | Skips malformed neighbouring elements individually instead of losing the whole topic array. Missing fields do not crash. |
+| Twitter/X | Removed the fallback that split valid plain JSON at an equals sign inside tweet text. Handles BOM, recognized JS assignments, plain JSON, trailing semicolons, multipart files, `tweet(s)` and `like(s)` filenames. Malformed selected JS is reported. |
+| LinkedIn | Fixed CRLF/CR line boundaries, BOM, escaped quotes and quoted multiline fields; rejects unclosed quotes. Added endorsements, explicit ad-targeting age/gender labels and six objective counts/flags used by the React upload component. Existing headline, summary, industry, roles, education, skills and honors context remains. |
 
----
+Python LinkedIn parsing is a pass-through of a frontend-produced feature dictionary, **not a CSV parser**. Swift retains a text summary, including objective counts and attributed original age/gender values rather than Python's lossy lower-age-bound and binary-gender encodings. It is not byte-for-byte dictionary parity. Structured Google records use `text` rather than Python's `query`/`title`/`place`; their semantic fields are preserved. Swift deliberately drops empty/malformed values instead of reproducing Python exceptions or blank output records.
 
-## 2. What was missing or different
+`ArchiveImporter` now parses into a value copy and commits only a usable result. Replacements clear missing sub-sources from the replaced platform, preserve other platforms and invalidate the previous profile. Malformed JSON, malformed Twitter JS and unusable archives report errors while retaining the old upload. Partial status shows actual counts; non-object rows are reported as skipped. Imports only extract files, ignore macOS resource-fork entries and impose a reported 256 MB limit per extracted file. Mixed-platform opportunistic Twitter pickup was removed to avoid unrelated upload slots overwriting Twitter data.
 
-### 2a. Fixed in this pass (see §3 for detail)
+The React Google uploader applies a **one-year cutoff at local midnight** and excludes undated records. Swift now applies the same policy during archive import, with excluded counts shown. Pure parser methods remain unfiltered for direct parity tests. This changes the current folder's prior all-history behaviour and must be held constant during research runs.
 
-1. **YouTube parser matched the wrong header** (`"Youtube"` vs the real
-   `"YouTube"`) → **silent zero results on every real Google export.** Critical.
-2. **Maps parser did not normalise titles** — returned `"Directions to 428 George
-   St…"` where Python returns `"428 George St…"`, `"Explored on Google Maps"`
-   where Python returns `"Explored"`, etc.
-3. **Search parser** kept the two noise rows (`"1 notification"`,
-   `"Visited Google Search"`) that Python filters out.
-4. **Twitter had no upload slot.** `Platform` only listed Google / Facebook /
-   Instagram / LinkedIn. `TwitterParser` and the `twitterTweets` /
-   `twitterLikes` fields existed but a participant had no way to load a Twitter/X
-   archive — it was only picked up "opportunistically" if bundled in another
-   platform's zip. One of the five documented data sources was effectively
-   unreachable.
-5. **`Personality` prompt dropped three data‑broker audience segments** that
-   `personality.py` asks for: *Motorcycle Buyers*, *Parents with Children –
-   Babies/Infants*, *Parents with Children – Children/Adolescence*.
-6. **`Economic Categories` prompt** collapsed the original's detailed
-   Employment‑Status option list to four values.
-7. **`Religion` prompt** omitted *Mennonite* from the option list.
-8. **`Purchasing Behaviour` prompt** dropped "in order of likelihood" from the
-   shopping‑habits / shopping‑preferences sub‑headings.
-9. **LinkedIn parser only read `Profile.csv`** (Headline / Summary / Industry).
-   The original frontend read `Profile`, `Positions`, `Skills`, `Education`,
-   `Honors`, `Endorsement_Received_Info` and `Ad_Targeting`. Job titles — the
-   thing the `LinkedInTitle` field and its summary label promise — were never
-   actually extracted.
-10. **`combinedSummary()` had no frequency weighting.** The original's FAISS step
-    deliberately kept duplicate entries so repeated interests carried more
-    weight; the Swift summary just took the first *N* items with `.prefix(80)`.
-11. **`PersonaEngine` reused one `LanguageModelSession` across all 11 calls** —
-    every prompt embeds the full data summary, so the transcript grew ~11× and
-    risked overflowing the on‑device context window. A single category error
-    also aborted the whole profile.
-12. **No guidance when a Google export is HTML rather than JSON** — the parser
-    just returned nothing.
+## Profile generation and context
 
-### 2b. Deliberate architectural differences (not "bugs", documented for research validity)
+The original makes **16 Llama calls**, merged into 11 categories (four purchasing calls and three Others calls). Swift retains 11 independent category sessions. The earlier report's claim of 14 calls and exact prompt parity was incorrect.
 
-| Original | visionOS | Rationale |
-|---|---|---|
-| **`personality.py` uses Google data *only*.** FAISS is built solely from Google/Maps/YouTube `MyActivity`; Facebook/Instagram/Twitter/LinkedIn feed *separate* pipelines. | **All sources feed all 11 prompts** via `combinedSummary()`. | Apple Intelligence has no vector store; there is no retrieval step to scope input per‑query. Feeding everything is richer but means the visionOS 11‑category profile is informed by more sources than the original's. Worth stating in the write‑up. |
-| **"General Insights" screen** — top‑20 most‑frequent Google searches / videos / places (`Counter.most_common`), off‑Facebook companies, Instagram topics. | Not present. | Raw‑frequency view of the data before the AI step. The frequency ranking now surfaces inside `combinedSummary()` instead, but there is no dedicated screen. *Recommendation below.* |
-| **"Personality Predictions" screen** — Big‑Five from Facebook likes (trained RandomForest), Facebook status personality (`personality_classifier`), Twitter personality + emotion (fine‑tuned transformers), LinkedIn **narcissism + intelligence** (NARQ regression, OSF codebook). | Not present. | These are *separately trained ML models*, not LLM prompts. Re‑implementing them on‑device would require bundling and running those models — outside "Apple Intelligence only". The Big‑Five / demographic signal is partly covered by the `Personality` category prompt. *Recommendation below.* |
-| **PDF export** (`/generate-pdf`, `DownloadPdf.jsx`). | Not present. | No export path in the study flow (data is deleted in‑session). *Optional recommendation below.* |
-| SQLite persistence + FastAPI endpoints. | `AppState` in memory, wiped by `resetAll()`. | Correct for a single‑session, on‑device, privacy‑first design. |
-| `chrome_parser.py` (autofill name / address / phone / email). | Not implemented. | Dead code in the original too — `parseAddress` builds a list and just `return True`, is not wired into `mega_parser`, and only harvests PII. Correctly omitted. |
+Restored purchasing section numbering, the 20-store limit, original shopping-label vocabulary including “No Discounts,” and likelihood ordering. Education, employment, economic and location sections now more closely preserve the original organization. Explicit unknowns and evidence attribution are retained instead of forcing guesses. Big Five descriptions are tentative observations, not invented validated scores.
 
----
+**Intentional sensitive-category difference:** medical conditions, ethnicity, religion, politics and sexual orientation are not inferred from behavioural proxies, including as advertising segments. Their headings remain, but prompts permit only explicit self-descriptions or attributed existing platform labels. Financial risk and substance/health claims likewise are not fabricated from interests. This is a material change from both original inference prompts and the starting app; it is not exact methodological parity. The research must describe this difference rather than claim equivalent instruments.
 
-## 3. What was fixed and why
+Previously every prompt received the same potentially enormous frequency summary. `combinedSummary()` now provides deterministic case-sensitive counts, source labels, selected metadata and category keyword ranking for purchasing, education, employment, economics and locations. It shares a default **6,000 UTF-8-byte evidence budget** among nonempty sources, with per-item caps. Long text can no longer grow the prompt without bound. This is a byte heuristic, not a token guarantee: context-limit errors retry with 3,000 and 1,500 bytes. Responses are capped at 900 tokens; refusals are not retried to circumvent model safeguards. Empty input and total generation failure no longer become a successful profile. Revision checks prevent an old profile response being committed after upload replacement or deletion.
 
-All changes are behavioural parity or silent‑failure fixes. No architecture,
-no new screens, no new services, no network calls. `AppState` gained **no** new
-stored properties (only a new `Platform` enum case).
+**Not equivalent to FAISS:** the original uses Search, with YouTube fallback, for most categories and Maps/fallback for locations. It retrieves up to 100 semantic neighbours per query using MiniLM embeddings, retaining duplicates. Swift continues to combine all uploaded platforms and performs lexical/frequency selection, not semantic nearest-neighbour retrieval. Equal source budgets can suppress relevant long-tail items. Metadata richness and bounded input improve reliability but do not establish equal inference accuracy. The original also has a small-index issue: FAISS can return `-1` neighbours when fewer than 100 records exist, which Python indexes as the final entry; this artifact was not reproduced.
 
-### `Services/Parsers /GoogleParser.swift` — rewritten
+## Frontend parity and remaining gaps
 
-* **`parseYoutube`** now matches header **`"YouTube"`** (was `"Youtube"` — never
-  matched). Keeps the `"Watched …"` prefix (Python's `youtube_parser` does not
-  strip it) and drops entries whose title is a bare URL (removed/private videos),
-  matching `parseWatchHistory`'s `url_pattern` skip.
-* **`parseMaps`** now applies the same title normalisation as
-  `maps_parser.parseMapActivity`: strips `"Searched for "` / `"Viewed area around "`
-  / `"Directions to "`, and collapses `"Explored on Google Maps"` /
-  `"Viewed area in Google Maps"` / notification rows to `"Explored"`.
-* **`parseSearches`** now filters the `"1 notification"` and
-  `"Visited Google Search"` noise rows.
-* Header matching is now an exact, case‑sensitive `==` filter (mirrors Python's
-  `entry.get("header") == "…"`), shared by all three parsers.
+Added the missing **General Insights** tab: top-20 exact-text frequency observations, LinkedIn export fields and off-Meta event types, available without model generation. Existing screens keep their design; upload/profile handling changed only for correctness. RealityKit scenes and scenario generation were not modified. The supplied desktop app contains no implemented immersive scenarios; its documentation proposes them as future work.
 
-### `Services/Parsers /TwitterParser.swift`
+The separate Facebook/LinkedIn/Twitter trained-model prediction pipelines remain absent. These use distinct trained models and datasets, not the 11-category LLM. FoundationModels cannot reproduce their psychometric scores simply by adopting their prompts. No substitute scores or external models were added under the Apple-Intelligence-only constraint. PDF export remains absent; it is a secondary frontend gap, deferred rather than introducing a persistent participant-data copy into the current session flow.
 
-* Wrapper stripping now matches the frontend regex
-  `window\.YTD\.\w+\.part\d+\s*=\s*` instead of splitting on the first `"= "`
-  (which could be tripped by an `=` inside tweet text), and tolerates one or
-  more trailing `;`.
+## Validation and limits
 
-### `Services/Parsers /FacebookParser.swift`
+- **29 tests passed on macOS** using the actual parser/AppState/PersonaEngine source and ZIPFoundation: 10 expected-output tests generated by executing the supplied Python parsers on synthetic records, 10 new import/context/state regression tests, 8 existing parity tests and 1 existing placeholder.
+- Xcode project syntax validated with `plutil`; all 19 app Swift files are registered in the app Sources phase, including the new helpers and Insights view. ZIPFoundation is explicitly linked to the test target for archive fixtures.
+- **All app Swift files typechecked successfully for `arm64-apple-xros26.5`** against the installed XROS SDK. Dependency interfaces were built from the existing ZIPFoundation and RealityKitContent source; a temporary Bundle accessor supported typechecking only. This does not validate asset compilation or packaging.
+- Full `xcodebuild`/simulator execution was blocked by the environment's SwiftPM nested-sandbox error and unavailable CoreSimulator service. No full-build success or simulator test pass is claimed.
+- The project remains at its existing **visionOS 26.5** deployment target. The installed FoundationModels interface declares visionOS **26.0+** availability. “visionOS 2.6” is not interchangeable with 26.x; the requested literal target cannot be validated as stated. See [Apple FoundationModels documentation](https://developer.apple.com/documentation/foundationmodels).
+- No participant data was submitted to an AI service or used for model evaluation. End-to-end Apple Intelligence generation, physical headset behaviour, asset packaging and UI rendering still require Xcode/headset validation.
 
-* Like‑target regex aligned to Python's exact pattern
-  `(?:likes|liked|reacted to)\s+(.*)` (was `(?: likes|liked|reacted to)…` with a
-  stray leading space in one alternative).
+## Recommendations
 
-### `Services/Parsers /LinkedInParser.swift` — expanded
+1. Freeze the source snapshot, date window, input platforms, prompt version and device/OS model version for comparable study sessions. Use identical synthetic or appropriately authorized evaluation exports to measure differences; parser parity alone does not prove research validity.
+2. Benchmark lexical evidence selection against the original FAISS retrieval before claiming equivalent context. Consider a separately documented Google-only evaluation condition.
+3. Add fixtures for actual supported export versions and languages. English headers and known paths remain assumptions; not every schema variation is supported. Very large archives still need memory/responsiveness testing, and separate ZIP-volume merging is not implemented.
+4. Run a complete Xcode build and headset smoke test, including model unavailable/refusal/context errors and deletion during generation. The unchanged scenario code still logs generated text snippets; review that logging before participant sessions. Deletion clears app state, not the participant's original files in Files, and cannot promise immediate memory zeroization of an in-flight model request. The existing deletion-screen wording overstates this behaviour.
+5. Treat trained-model scores, optional PDF export, and the assessment's additional scenario ideas as separate scope decisions. Do not represent FoundationModels narratives as the original validated ML instruments.
 
-* New `parseArchive(_:)` reads `Profile.csv`, `Positions.csv`, `Education.csv`,
-  `Skills.csv` and `Honors.csv` and builds a rich context string
-  (headline, industry, profile summary, up to 8 `Title at Company` roles,
-  up to 4 `Degree, School` entries, up to 25 skills, honors count). This is the
-  human‑readable equivalent of the objective cues the original's
-  `LinkedInDataUpload.jsx` harvested for its narcissism/intelligence models.
-* `parseProfile(_:)` (the direct‑`Profile.csv` path) is kept and now delegates to
-  `parseArchive`.
-* CSV parsing replaced with a proper state‑machine that handles quoted fields
-  containing commas/newlines and LinkedIn's stray tab padding.
 
-### `Models/AppState.swift`
+# Instagram import fix
 
-* **`Platform`** gained a `.twitter` case (title, description, download hint,
-  icon) so Twitter/X has a real upload slot again. `PlatformCard` /
-  `Platform.allCases` render it automatically; the `scan` switch handles it.
-* **`combinedSummary(limit:)`** rewritten:
-  * default cap raised 80 → 100 (posts 30, tweets/likes 60);
-  * each source is **frequency‑ranked** — most‑repeated items first, annotated
-    `×N` — so the strongest interest signals survive the per‑source cap the way
-    the original's duplicate‑retrieval favoured them;
-  * every source is labelled with a plain‑English description and its total
-    count (e.g. *"Facebook ad‑interest categories (what Meta thinks you want)
-    [42 total, most frequent first]: …"*);
-  * off‑Facebook activity and the richer LinkedIn string are included.
+The supplied August 2026 Instagram JSON export has no legacy `your_topics.json`. Its newer topic preference file contains empty topic lists. It does contain seven keyword search records in `logged_information/recent_searches/word_or_phrase_searches.json`.
 
-### `Views/Upload/UploadedView.swift`
+The importer now accepts these searches and retains them separately in `instagramSearches`. Profile context labels them “Instagram keyword searches”; they are not presented as algorithmic interests. Legacy topic imports remain supported. Replacement clears stale Instagram records, and failed imports retain prior data. A search-only import is marked partial because legacy topics are absent.
 
-* New `.twitter` scan branch — reads every `tweets*.js` and `like*.js` entry in
-  the archive (handles multi‑part exports) into `twitterTweets` / `twitterLikes`.
-* `.linkedin` branch now collects the five CSVs and calls `parseArchive`.
-* `.google` branch surfaces a clear message when the export contains no JSON
-  activity files (i.e. the participant chose HTML in Takeout).
-* The opportunistic Twitter pickup is retained for the other four platforms.
+Validation: 37 host tests pass, including a local test loading the exact supplied ZIP and asserting seven imported searches. Swift 6 visionOS source typechecking passes. A full Xcode build and headset validation remain outstanding.
 
-### `Services/Models/PersonaEngine.swift`
+Research comparison: keyword searches extend the original Python topics-only input. They must be documented as an additional source when comparing study implementations. No messages, photos, or videos are imported by this change.
 
-* `Personality` prompt: re‑added *Motorcycle Buyers*, *Parents with Children –
-  Babies/Infants*, *Parents with Children – Children/Adolescence*; labelled the
-  yes/no list "data‑broker audience segments" as in the original.
-* `Economic Categories` prompt: restored the detailed Employment‑Status option
-  list (private company / private school / government / self‑employed + company
-  size / works outside home).
-* `Religion` prompt: re‑added *Mennonite*.
-* `Purchasing Behaviour` prompt: restored "in order of likelihood" on sections 8
-  and 9.
-* Generation loop now uses a **fresh `LanguageModelSession` per category** and
-  wraps each call in `do/catch` so one failed category degrades to a placeholder
-  line instead of aborting the profile.
 
-### Tests
+# Profile rollback
 
-* `DigitalReplicaVisionTests/ParserParityTests.swift` — new. Covers the YouTube
-  header regression, search noise filtering, Maps prefix normalisation, the
-  Twitter JS wrapper, Facebook like‑target extraction, LinkedIn multi‑CSV
-  parsing, and `combinedSummary` frequency ranking.
+Removed the unsolicited Insights tab, its view, enum case, and Xcode references.
+Restored the original ProfileView layout from the pre-change backup, preserving only the data-revision protection against stale generation results after upload or deletion.
+Restored the original shared-summary, fresh-session-per-category generation flow and category failure text. Restored ordinary prediction prompts from the backup. Sensitive-trait categories and the sensitive demographic portion retain explicit-information-only handling; this is not a byte-for-byte prompt rollback.
+Google and Instagram importer fixes, richer source summaries, and supermarket code remain unchanged. ResearchPrompt remains for supermarket narration.
 
----
+Validation: Swift 6 visionOS source typechecking and Xcode project syntax validation pass. Host regression suite passes (37 tests). No headset or full Xcode build validation was performed.
 
-## 4. Is `combinedSummary()` rich enough vs. FAISS?
 
-**Original:** for each prediction, `llama_predictions` embedded every Google
-entry with a sentence‑transformer, built an in‑memory FAISS `IndexFlatL2`, and
-retrieved the `k_segments = 100` nearest entries to a per‑category query string
-(e.g. *"Tell me my work‑related tasks"*). Duplicates were kept on purpose.
-So Llama saw ~100 *query‑relevant* Google entries per category.
+# Prediction prompt alignment with attached privacy-persona ZIP
 
-**visionOS:** no embeddings, no vector store. `combinedSummary()` now:
+Reference: backend/app/services/models/llama/personality.py from the supplied ZIP, read directly locally.
 
-* frequency‑ranks each source (the cheap, on‑device proxy for "this interest
-  matters more" that FAISS got from retrieving duplicates);
-* includes up to 100 distinct items per source (≈ FAISS's `k`), plus a
-  `(+N more)` tail count;
-* labels each block and its total so the model knows the scale of the evidence;
-* is built **once** and reused for all 11 prompts (the prompt itself scopes what
-  the model should extract).
+Updated PersonaEngine.swift to retain the original 11 category titles and order, all 34 numbered bold subsection headings, the shopping habit/preference label sets, the online-store limit of 20, product/location limits of 5 per section, education limit of 10 and employment limit of 6. Matched the concise bullet-list style without per-item explanations. Unsupported items are not invented to fill quotas. The original medical heading spelling is retained for parity.
 
-This is a reasonable and defensible substitute. Two honest caveats for the
-write‑up:
+This is an adaptation, not verbatim equivalence. Sensitive attributes require explicit self-disclosures or attributed exported labels, not behavioural inference. Unsupported financial risk/debt and psychometric scores are not fabricated. Sensitive sections preserve attribution. Item quotas are upper bounds. One FoundationModels session per displayed category and the existing combined summary remain; the Python repo uses separate calls for some subsections and FAISS retrieval. Identical generated predictions are not expected across different models and evidence pipelines.
 
-1. **No semantic scoping.** Every category prompt sees the same summary, so the
-   model does its own "retrieval" implicitly. With a very large export the
-   per‑source cap can still crowd out a niche‑but‑relevant entry that FAISS would
-   have surfaced for a specific query.
-2. **More sources.** The original's 11‑category profile is Google‑only; the
-   visionOS profile also folds in Facebook, Instagram, Twitter and LinkedIn.
-   Expect the visionOS profiles to be broader. If exact comparability with the
-   original's methodology matters for a given analysis, generate a Google‑only
-   run by loading only the Google export.
+No UI, Insights tab, parser, or supermarket changes were made in this update.
 
----
-
-## 5. Recommendations for further improvement
-
-**High value**
-
-1. **"Data Insights" screen (before the AI profile).** A read‑only screen
-   showing the top‑20 most‑frequent searches / videos / places / topics /
-   ad‑interests and the list of off‑Facebook companies — the original's
-   "General Insights". The frequency data already exists inside
-   `combinedSummary`; surfacing it as its own screen would restore a step of the
-   original UX and strengthens the "here is what the algorithm sees" framing the
-   study depends on. New screen, so flagged rather than built.
-2. **Per‑category context scoping.** Cheap approximation of FAISS: keyword‑filter
-   `combinedSummary` per category (e.g. Location category → prefer Maps entries;
-   Employment → prefer LinkedIn + work‑related searches) before substitution.
-   Keeps prompts shorter and sharper on large exports.
-3. **Context‑budget guard.** Measure the summary length and, if it is large,
-   reduce the per‑source cap dynamically so long exports don't silently truncate
-   inside `LanguageModelSession`.
-
-**Medium**
-
-4. **Personality Predictions parity.** If Big‑Five / narcissism / emotion
-   numbers matter to the research, either (a) bundle the original trained models
-   and run them with Core ML, or (b) add an explicitly‑labelled "LLM estimate"
-   version via a dedicated prompt — and document that it is not the same
-   instrument as the original.
-5. **Non‑English Takeout.** Match Google activity files by folder path
-   (`My Activity/YouTube/…`) as well as by the localised filename, so
-   non‑English exports still parse.
-6. **Facebook multi‑part files.** `likes_and_reactions_2.json`,
-   `your_posts…_2.json` etc. — switch those `firstMatch` calls to `allMatches`
-   and concatenate (already done for Twitter and LinkedIn here).
-
-**Low**
-
-7. Optional PDF/text export of the generated profile for the participant to take
-   away (if the ethics protocol allows it).
-8. `parseOffMeta` could also keep the first event `type` (Python does) if that
-   distinction is ever wanted in the summary.
-
----
-
-## 6. Build status
-
-`xcodebuild -scheme DigitalReplicaVision -sdk xrsimulator26.5` — **BUILD
-SUCCEEDED**, no warnings. Target: visionOS (visionOS 26 / "2.6") simulator.
-
-`xcodebuild test` on the visionOS 26.5 simulator — **9/9 parity tests pass**
-(`ParserParityTests`) plus the pre‑existing placeholder test.
+Validation: all 34 original bold subsection headings found in the updated Swift prompts; 37 host tests pass; Swift 6 visionOS typechecking passes. Output generation has not been evaluated on the headset, and a full Xcode build was not run.

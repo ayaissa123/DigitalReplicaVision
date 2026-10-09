@@ -94,8 +94,33 @@ enum LinkedInParser {
             if count > 0 { parts.append("Honors/awards listed: \(count)") }
         }
 
+        // Preserve the objective inputs consumed by LinkedInDataUpload.jsx.
+        let cues: [(String, String, String, Bool)] = [
+            ("profile.csv", "Headline", "name_with_title", true),
+            ("positions.csv", "Title", "num_professional_positions", false),
+            ("endorsement_received_info.csv", "Skill Name", "num_endorsements", false),
+            ("honors.csv", "Title", "share_honors", true),
+            ("skills.csv", "Name", "num_skills", false),
+            ("education.csv", "School Name", "share_schools", true)
+        ]
+        for (file, column, label, binary) in cues {
+            guard let rows = rows(from: files[file]), rows.count >= 2, let headers = rows.first,
+                  headers.contains(where: { $0.caseInsensitiveCompare(column) == .orderedSame }) else { continue }
+            let count = rows.dropFirst().filter { !value(column, headers, $0).isEmpty }.count
+            parts.append("\(label): \(binary ? min(count, 1) : count)")
+        }
+        if let rows = rows(from: files["ad_targeting.csv"]), let headers = rows.first {
+            for column in ["Member Age", "Member Gender"] {
+                if let stated = rows.dropFirst().map({ value(column, headers, $0) }).first(where: { !$0.isEmpty }) {
+                    parts.append("LinkedIn-reported \(column): \(stated)")
+                }
+            }
+        }
+
         return parts.joined(separator: ". ")
     }
+
+    static func isValidCSV(_ data: Data) -> Bool { rows(from: data) != nil }
 
     // MARK: - CSV helpers
 
@@ -109,7 +134,7 @@ enum LinkedInParser {
         var field = ""
         var row: [String] = []
         var inQuotes = false
-        var iterator = text.makeIterator()
+        var iterator = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").replacingOccurrences(of: "\u{FEFF}", with: "").makeIterator()
         var pending: Character? = nil
 
         func nextChar() -> Character? {
@@ -118,7 +143,7 @@ enum LinkedInParser {
         }
 
         func endField() {
-            row.append(field.trimmingCharacters(in: CharacterSet(charactersIn: " \t\"")))
+            row.append(field.trimmingCharacters(in: CharacterSet(charactersIn: " \t")))
             field = ""
         }
         func endRow() {
@@ -149,6 +174,7 @@ enum LinkedInParser {
                 }
             }
         }
+        guard !inQuotes else { return nil }
         if !field.isEmpty || !row.isEmpty { endRow() }
 
         return rows.isEmpty ? nil : rows
