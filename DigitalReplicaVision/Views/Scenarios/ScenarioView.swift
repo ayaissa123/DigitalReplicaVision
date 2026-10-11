@@ -807,7 +807,8 @@ struct ImmersiveExperienceView: View {
                 if let controls = attachments.entity(for: "ExperienceControls") {
                     controls.name = "ExperienceControls"
                     controls.position = [0, 1.22, -1.55]
-                    controls.scale = SIMD3<Float>(repeating: 0.001)
+                    // Attachments are already sized in metres from their SwiftUI
+                    // point size; scaling them down made the controls invisible.
                     content.add(controls)
                 }
                 let count = [world,trolley,leftHand,rightHand,bubble].reduce(0) { $0 + entityCount($1) }
