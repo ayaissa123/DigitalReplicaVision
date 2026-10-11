@@ -37,10 +37,9 @@ private struct ScenarioPreviewLauncher: ViewModifier {
             guard !launched else { return }
             let arguments = ProcessInfo.processInfo.arguments
             guard let index = arguments.firstIndex(of:"--preview-scenario"), index+1 < arguments.count else { return }
-            let scenarios: [String:ScenarioType] = ["grocery":.groceryShopping,"media":.consumingMedia,"advertising":.targetedAdvertising]
-            guard let scenario = scenarios[arguments[index+1]] else { return }
+            guard arguments[index+1] == "grocery" else { return }
             launched = true
-            appState.selectedScenario = scenario
+            appState.selectedScenario = .groceryShopping
             appState.persona = PersonaProfile(categories:[])
             let result = await openImmersiveSpace(id:"PersonaSpace")
             if case .opened = result { dismissWindow(id:"main") }

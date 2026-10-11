@@ -32,24 +32,14 @@ struct PersonaProfile: Codable {
 enum ScenarioType: String, CaseIterable, Identifiable {
 
     case groceryShopping = "Grocery Shopping"
-    case consumingMedia = "Consuming Media"
-    case targetedAdvertising = "Targeted Advertising"
     var id: String {rawValue}
 
     var description: String {
-        switch self {
-        case .groceryShopping: return "Your replica selects products based on your purchasing profile."
-        case .consumingMedia: return "Explore a media lounge and see how your interests shape recommendations."
-        case .targetedAdvertising: return "Explore a boutique and examine simulated product recommendations."
-        }
+        "Your replica selects products based on your purchasing profile."
     }
 
     var icon: String {
-        switch self {
-        case .groceryShopping: return "cart.fill"
-        case .consumingMedia: return "play.rectangle.fill"
-        case .targetedAdvertising: return "tag.fill"
-        }
+        "cart.fill"
     }
 }
 // An enum is a fixed list of named choices. String means each case has a text value attached. CaseIterable lets your code say give me all the cases automatically.
@@ -334,7 +324,7 @@ class AppState: ObservableObject {
  Think of ProfileCategory as one labeled folder and PersonaProfile as the filing cabinet holding all 11 folders.
  
  ScenarioType:
- The 3 immersive scenarios described in the research paper. They do not exist in the repo at all. This is an entirely new functionality built for the Apple Vision Pro.
+ The grocery-shopping immersive scenario used in the research study. It does not exist in the repo at all. This is functionality built for the Apple Vision Pro.
  
  ParticipantData:
  Stores all the raw text extracted from the participant's uploaded data files before they are sent to Apple Intelligence.

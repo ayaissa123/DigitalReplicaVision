@@ -1,6 +1,5 @@
 import Foundation
 import Testing
-import simd
 import ZIPFoundation
 @testable import DigitalReplicaVision
 
@@ -51,37 +50,24 @@ struct OverhaulRegressionTests {
         #expect(result == "**1. Media**\n• Books\n• Films")
     }
 
-    @Test func joystickStopsInsideDeadZoneAndCapsSpeed() {
-        #expect(StoreNavigation.joystick([0.01,0]) == .zero)
-        #expect(abs(simd_length(StoreNavigation.joystick([2,2]))-1) < 0.001)
-    }
-
-    @Test func sweptCartCannotTunnelAndSlidesAlongShelf() {
-        let wall = StoreObstacle(center:[0,-3],halfSize:[2,0.02])
-        let stopped = StoreNavigation.move(from:[0,0],delta:[0,-10],obstacles:[wall])
-        #expect(stopped.y > -1.9)
-        let side = StoreObstacle(center:[1,-2],halfSize:[0.2,2])
-        let slid = StoreNavigation.move(from:[0,0],delta:[2,-1],obstacles:[side])
-        #expect(slid.x < 0.5)
-        #expect(slid.y < -0.9)
-    }
-
-    @Test func emptyProfileUsesExplicitGenericSteps() async {
-        let steps = await ScenarioStep.generate(for:.groceryShopping,profile:PersonaProfile(categories:[]))
+    @Test func groceryScenarioUsesVisibleChoicesAndFallbackReasoning() async {
+        #expect(ScenarioType.allCases == [.groceryShopping])
+        let steps = await ScenarioStep.generate(profile:PersonaProfile(categories:[]))
         #expect(steps.count == 5)
-        #expect(steps[0].reasoning.contains("generic demonstration"))
-        #expect(steps[0].productEntityName == ScenarioStep.catalog(for:.groceryShopping)[0][0].entity)
+        #expect(steps[0].reasoning.contains("generic simulated"))
+        let shoppingStops = steps.filter { !$0.isCheckout }
+        #expect(shoppingStops.count == 4)
+        #expect(shoppingStops.allSatisfy { $0.choices.count == 2 })
+        #expect(shoppingStops.allSatisfy { $0.displayItems.contains("· $") })
+        #expect(steps.last?.isCheckout == true)
+        #expect(steps.last?.displayItems.contains("Fresh Produce:") == true)
+        #expect(steps.allSatisfy { $0.evidence.isEmpty })
+        #expect(steps[0].displayEvidence.contains("general prediction"))
     }
 
-    @Test func roomBoundsAndCatalogsAreConsistent() {
-        let bounded = StoreNavigation.move(from:[0,0],delta:[100,0],obstacles:[])
-        #expect(bounded.x < 7.1)
-        for scenario in ScenarioType.allCases {
-            #expect(ScenarioStep.titles(for:scenario).count == 5)
-            let catalog = ScenarioStep.catalog(for:scenario)
-            #expect(catalog.count == 4)
-            #expect(catalog.allSatisfy { $0.count == 3 })
-            #expect(Set(catalog.flatMap { $0.map(\.entity) }).count == 12)
-        }
+    @Test func groceryEvidenceKeepsOnlyQuotesFromTheProfile() {
+        let evidence = "Purchasing Behaviour: 9. Shopping Preferences: Ethical & Fair Trade, Discounts"
+        let kept = ScenarioStep.validatedEvidence(["\"Ethical & Fair Trade\"", "Organic food lover", "discounts", "Discounts"], in: evidence)
+        #expect(kept == ["Ethical & Fair Trade", "discounts"])
     }
 }
