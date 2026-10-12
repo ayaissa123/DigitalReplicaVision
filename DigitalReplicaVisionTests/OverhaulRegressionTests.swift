@@ -79,6 +79,84 @@ struct OverhaulRegressionTests {
         #expect(ScenarioStep.tidied("   ", maxSentences: 2, maxWords: 40).isEmpty)
     }
 
+    @Test func storePathKeepsClearOfShelvesShoppersAndTheReplica() {
+        #expect(StorePathCheck.warnings(turnStyle: .smooth).isEmpty)
+        #expect(StorePathCheck.warnings(turnStyle: .fade).isEmpty)
+        #expect(StorePath.stops.map(\.name) == ["Fresh Produce", "Dairy & Health", "Pantry Snacks", "Drinks", "At the Checkout"])
+    }
+
+    @Test func viewTurnsNoFasterThanThirtyDegreesPerSecond() {
+        var motion = GroceryTripMotion(turnStyle: .smooth)
+        let dt: Float = 1 / 60
+        var fastest: Float = 0
+        for stop in StorePath.stops {
+            motion.begin(stop)
+            var previous = motion.viewer.yaw
+            while !motion.isFinished {
+                motion.step(dt)
+                fastest = max(fastest, abs(GroceryTripMotion.angleDifference(motion.viewer.yaw, previous)) / dt)
+                previous = motion.viewer.yaw
+            }
+        }
+        #expect(fastest <= degrees(30.5))
+    }
+
+    @Test func groceryExplanationsMustNameItemsAndOnlyTaggedLabels() {
+        #expect(ScenarioStep.isAcceptable("You like crackers and nuts because you look for discounts.", items: ["Crackers", "Nuts"], tags: ["Discounts"]))
+        // Wrong items for the stop.
+        #expect(!ScenarioStep.isAcceptable("You prefer baked goods and drink mixes.", items: ["Crackers", "Nuts"], tags: ["Discounts"]))
+        // A profile label that is not one of the stop's tags.
+        #expect(!ScenarioStep.isAcceptable("As a Trendsetter, you chose crackers and nuts.", items: ["Crackers", "Nuts"], tags: ["Discounts", "Classic & Traditional"]))
+        #expect(ScenarioStep.templateReason(items: ["Crackers", "Nuts"], tags: ["Discounts"]) == "Your replica chose crackers and nuts because your data mentions \"Discounts\".")
+        #expect(ScenarioStep.tidied("you likely choose apples.", maxSentences: 2, maxWords: 40) == "You likely choose apples.")
+    }
+
+    @Test func medicalConditionsShowCleanHeadingsAndHealthLabelsOnly() {
+        let raw = """
+        • **1. Physical Conditons**
+        • Lunges: Techniques, Benefits, and More - Verywell Fit
+        • Quality Inn Lebanon Pool: Pictures & Reviews - Tripadvisor
+        • Lower back pain
+        • Iron deficiency - Healthdirect
+        • 2. Mental Conditions**
+        • PESTLE Analysis Example | 6 Real-World Companies + Free Guide
+        • Stress and anxiety
+        """
+        let result = ProfileOutput.normalised(raw, category: "Medical Conditions")
+        #expect(result == "**1. Physical Conditions**\n• Lower back pain\n• Iron deficiency\n\n**2. Mental Conditions**\n• Stress and anxiety")
+    }
+
+    @Test func locationsAppearOnceAndEmptyCategoriesSaySo() {
+        let raw = """
+        Location Categories:
+        **1. Buildings and Structures**
+        • Unit 16 Level 3/15 Bidjigal Rd, Arncliffe NSW 2205
+        **6. Food and Beverages**
+        • Unit 16 Level 3/15 Bidjigal Rd, Arncliffe NSW 2205
+        • Bourke Street Bakery
+        **9. Retail**
+        • Westfield Hurstville
+        • Unit 16 Level 3/15 Bidjigal Rd, Arncliffe NSW 2205
+        """
+        let result = ProfileOutput.normalised(raw, category: "Location Categories")
+        #expect(!result.contains("Location Categories:"))
+        #expect(result.components(separatedBy: "Bidjigal Rd").count == 2)
+        #expect(result.hasPrefix("**1. Buildings and Structures**\n• Unit 16 Level 3/15 Bidjigal Rd, Arncliffe NSW 2205"))
+        #expect(result.contains("**6. Food and Beverages**\n• Bourke Street Bakery\n\n"))
+        #expect(result.contains("**2. Businesses and Services**\n• No locations found"))
+        #expect(result.components(separatedBy: "**").count == 23)
+    }
+
+    @Test func profileItemsLoseStrayNumbersAndMarkdown() {
+        let raw = "Products:\n**1. Fashion and apparel**\n• 1. H&M AU\n• **Uniqlo**\n**2. Income:** $80,000 – $120,000"
+        #expect(ProfileOutput.normalised(raw) == "**1. Fashion and apparel**\n• H&M AU\n• Uniqlo\n\n**2. Income**\n• $80,000 – $120,000")
+    }
+
+    @Test func mapsPlacesReachTheModelOnceEach() {
+        let places = ["Home St", "Explored", "Viewed Bondi Beach", "Home St", "Bondi Beach", "Home St", "Westfield"]
+        #expect(PersonaEngine.distinctPlaces(places) == ["Home St", "Bondi Beach", "Westfield"])
+    }
+
     @Test func groceryPanelUsesStepWordingAndPlainItemLines() async {
         let steps = await ScenarioStep.generate(profile:PersonaProfile(categories:[]))
         let first = GroceryPanelContent(step: steps[0], stepIndex: 0, stepCount: steps.count)

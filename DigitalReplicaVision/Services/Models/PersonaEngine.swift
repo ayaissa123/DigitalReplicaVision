@@ -50,12 +50,12 @@ class PersonaEngine {
         PersonaPrediction(
             name: "location", source: .maps,
             faissQuery: "Locations of interest in parts of Australia",
-            userContent: #"Organise the locations into each numbered bold title (must be numbered) (DO NOT REPEAT LOCATIONS): "**1. Buildings and Structures**", "**2. Businesses and Services**", "**3. Education**", "**4. Entertainment**", "**5. Financial**", "**6. Food and Beverages**", "**7. Government and Community**", "**8. Healthcare**", "**9. Retail**", "**10. Sports and Leisure**", and "**11. Physical Activity**". Write the answer in list format (up to 5 items per category only, in dot points •) and organise by activity type. Do not include reasons. Do not explain yourself. If you cannot fill a numbered bold title, leave the section under that numbered bold title blank. Start your response with "Location Categories:""#,
+            userContent: #"Organise the locations into each numbered bold title (must be numbered) (DO NOT REPEAT LOCATIONS): "**1. Buildings and Structures**", "**2. Businesses and Services**", "**3. Education**", "**4. Entertainment**", "**5. Financial**", "**6. Food and Beverages**", "**7. Government and Community**", "**8. Healthcare**", "**9. Retail**", "**10. Sports and Leisure**", and "**11. Physical Activity**". Use each place at most once in the whole answer, under the single title it fits best, and prefer place names over street addresses. Write the answer in list format (up to 5 items per category only, in dot points •) and organise by activity type. Do not include reasons. Do not explain yourself. If no place fits a numbered bold title, leave the section under that numbered bold title blank rather than repeating a place."#,
             maxTokens: 800),
         PersonaPrediction(
             name: "medical", source: .search,
             faissQuery: lifestyleQuery,
-            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about what human physical and mental medical condition(s) and health concerns I have. Write the answer in list format (10 items only, in dot points •) and organise by each numbered bold title (must be numbered): "**1. Physical Conditons**" and "**2. Mental Conditions**". Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields."#,
+            userContent: #"This person is in Australia. Tell me (or make your best assumptions) about what human physical and mental medical condition(s) and health concerns I have. Write each item as a short health category label of at most 6 words, for example "Lower back pain" or "Stress and anxiety". Never copy web page titles, website names, brand names or business names, and leave out anything that is not about health. Write the answer in list format (10 items only, in dot points •) and organise by each numbered bold title (must be numbered): "**1. Physical Conditions**" and "**2. Mental Conditions**". Do not include disclaimers. Do not include sources. Do not include your reasoning, only specific fields."#,
             maxTokens: 256),
         PersonaPrediction(
             name: "substance", source: .search,
@@ -159,13 +159,34 @@ class PersonaEngine {
         let chosen: [String]
         switch source {
         case .maps:
-            chosen = !maps.isEmpty ? maps : !search.isEmpty ? search : youtube
+            let places = distinctPlaces(maps)
+            chosen = !places.isEmpty ? places : !search.isEmpty ? search : youtube
         case .search:
             chosen = !search.isEmpty ? search : youtube
         }
         guard chosen.isEmpty else { return chosen }
         let other = data.sources.flatMap(\.items) + (data.LinkedInTitle.isEmpty ? [] : [data.LinkedInTitle])
         return other.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
+
+    /// Maps activity repeats the same few places (often a home address)
+    /// hundreds of times. Retrieval keeps the entries nearest the query, and
+    /// identical entries score identically, so duplicates could fill the whole
+    /// context with one address. Each place is sent once, most-visited first.
+    static func distinctPlaces(_ places: [String]) -> [String] {
+        var counts: [String: Int] = [:], firstSeen: [String: Int] = [:], display: [String: String] = [:]
+        for (offset, raw) in places.enumerated() {
+            var place = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            // The parser keeps Python parity, so place visits may still read "Viewed <place>".
+            for prefix in ["Viewed ", "Visited "] where place.hasPrefix(prefix) { place = String(place.dropFirst(prefix.count)) }
+            let key = place.lowercased()
+            guard !place.isEmpty, !["explored", "used maps", "notification"].contains(key) else { continue }
+            counts[key, default: 0] += 1
+            if firstSeen[key] == nil { firstSeen[key] = offset; display[key] = place }
+        }
+        return counts.keys.sorted {
+            counts[$0]! == counts[$1]! ? firstSeen[$0]! < firstSeen[$1]! : counts[$0]! > counts[$1]!
+        }.compactMap { display[$0] }
     }
 
     // MARK: - Generation
@@ -212,7 +233,8 @@ class PersonaEngine {
 
         let results = categories.map { category in
             ProfileCategory(title: category.title,
-                            content: category.predictions.map { outputs[$0] ?? failedPrediction }.joined(separator: "\n\n"))
+                            content: ProfileOutput.normalised(category.predictions.map { outputs[$0] ?? failedPrediction }.joined(separator: "\n\n"),
+                                                              category: category.title))
         }
         return PersonaProfile(categories: results)
     }
@@ -331,13 +353,143 @@ enum ProfileOutput {
         return value.isEmpty ? nil : value
     }
 
-    /// Normalises bullet lines for display; applies to older profiles too.
-    static func display(_ text: String) -> String {
-        text.components(separatedBy: "\n").compactMap { line -> String? in
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("•") || trimmed.hasPrefix("- ") else { return line }
-            guard let item = cleanItem(trimmed) else { return nil }
-            return "• " + item
-        }.joined(separator: "\n")
+    /// Normalises a category for display; applies to older profiles too.
+    static func display(_ text: String, category: String = "") -> String {
+        normalised(text, category: category)
+    }
+
+    static let locationHeadings = [
+        "Buildings and Structures", "Businesses and Services", "Education", "Entertainment", "Financial",
+        "Food and Beverages", "Government and Community", "Healthcare", "Retail", "Sports and Leisure",
+        "Physical Activity",
+    ]
+    static let medicalHeadings = ["Physical Conditions", "Mental Conditions"]
+
+    /// Words that suggest which location heading a place belongs under, used
+    /// to keep a place repeated across headings only in its best one.
+    private static let locationKeywords: [[String]] = [
+        ["building", "tower", "house", "apartment", "apartments", "unit", "level", "station", "bridge", "rd", "road", "st", "street", "ave"],
+        ["services", "service", "office", "agency", "repair", "salon", "hairdresser", "barber", "post", "courier", "laundry", "mechanic"],
+        ["school", "university", "uni", "college", "tafe", "campus", "academy", "institute"],
+        ["cinema", "theatre", "theater", "museum", "gallery", "zoo", "arcade", "bowling", "karaoke", "stadium", "arena"],
+        ["bank", "atm", "credit", "finance", "commonwealth", "westpac", "anz", "nab"],
+        ["cafe", "café", "coffee", "restaurant", "bar", "pub", "bakery", "kitchen", "pizza", "sushi", "burger", "kebab", "grill", "eatery", "food"],
+        ["council", "library", "community", "government", "centrelink", "court", "police", "church", "mosque", "temple"],
+        ["hospital", "clinic", "medical", "health", "pharmacy", "chemist", "dental", "dentist", "gp", "physio"],
+        ["shop", "store", "mall", "plaza", "westfield", "woolworths", "coles", "aldi", "kmart", "target", "ikea", "market", "outlet", "bunnings"],
+        ["park", "beach", "pool", "golf", "sports", "club", "reserve", "oval", "leisure"],
+        ["gym", "fitness", "yoga", "pilates", "trail", "walk", "aquatic", "crossfit"],
+    ]
+
+    private struct Section { var heading: String?; var lines: [String] }
+
+    /// One clean format for every category: numbered bold headings, then
+    /// "• " items with no stray markdown or numbering. Medical Conditions and
+    /// Location Categories get fixed headings and extra clean-up.
+    static func normalised(_ text: String, category: String = "") -> String {
+        var sections: [Section] = []
+        func add(_ line: String) {
+            if sections.isEmpty { sections.append(Section(heading: nil, lines: [])) }
+            sections[sections.count - 1].lines.append(line)
+        }
+        for rawLine in text.components(separatedBy: .newlines) {
+            var line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            let hadBold = line.contains("**")
+            let isBullet = line.range(of: #"^[•·*\-]\s"#, options: .regularExpression) != nil || line.hasPrefix("•")
+            line = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "")
+            line = line.replacingOccurrences(of: #"^(?:[•·*\-#]\s*)+"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            // "Location Categories:" and similar repeat the page title.
+            if line.range(of: #"(?i)^(location categories|personality categories|products)\s*:?$"#, options: .regularExpression) != nil { continue }
+            if let match = line.firstMatch(of: /^(\d{1,2})[.)]\s+(.+)$/) {
+                let number = String(match.1)
+                var title = String(match.2).trimmingCharacters(in: .whitespaces)
+                if hadBold || !isBullet {
+                    var trailing: String?
+                    if let colon = title.firstIndex(of: ":") {
+                        let after = title[title.index(after: colon)...].trimmingCharacters(in: .whitespaces)
+                        if !after.isEmpty { trailing = after }
+                        title = String(title[..<colon])
+                    }
+                    title = title.replacingOccurrences(of: "Conditons", with: "Conditions")
+                    sections.append(Section(heading: "\(number). \(title.trimmingCharacters(in: .whitespaces))", lines: []))
+                    if let trailing { add("• " + trailing) }
+                    continue
+                }
+                line = title
+            }
+            if isBullet {
+                if let item = cleanItem(line) { add("• " + item) }
+            } else {
+                add(line)
+            }
+        }
+        switch category {
+        case "Medical Conditions": sections = medicalSections(sections)
+        case "Location Categories": sections = locationSections(sections)
+        default: break
+        }
+        return sections.map { section in
+            ([section.heading.map { "**\($0)**" }].compactMap { $0 } + section.lines).joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    /// Fixed, correctly spelt headings; web-page titles and site names removed.
+    private static func medicalSections(_ sections: [Section]) -> [Section] {
+        medicalHeadings.enumerated().map { offset, heading in
+            let matching = sections.filter { section in
+                guard let title = section.heading?.lowercased() else { return offset == 0 && section.lines.contains { $0.hasPrefix("• ") } }
+                return title.hasPrefix("\(offset + 1).") || title.contains(heading.split(separator: " ")[0].lowercased())
+            }
+            var items: [String] = []
+            for line in matching.flatMap(\.lines) where line.hasPrefix("• ") {
+                var item = String(line.dropFirst(2))
+                item = item.replacingOccurrences(of: #"\s+[|–—-]\s+[A-Za-z][^|–—\-\d]{1,40}$"#, with: "", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespaces)
+                let words = item.split(separator: " ").count
+                guard !item.isEmpty, words <= 7, !item.contains(":"), !item.contains("|"),
+                      !items.contains(where: { $0.lowercased() == item.lowercased() }) else { continue }
+                items.append(item)
+            }
+            return Section(heading: "\(offset + 1). \(heading)", lines: items.isEmpty ? ["• No clear signals in the data"] : items.map { "• " + $0 })
+        }
+    }
+
+    /// All 11 headings in order; each place kept under one heading only.
+    private static func locationSections(_ sections: [Section]) -> [Section] {
+        var buckets = Array(repeating: [String](), count: locationHeadings.count)
+        for section in sections {
+            guard let heading = section.heading?.lowercased() else { continue }
+            let index = locationHeadings.firstIndex { heading.hasSuffix($0.lowercased()) }
+                ?? Int(heading.split(separator: ".").first ?? "").map { $0 - 1 }
+            guard let index, buckets.indices.contains(index) else { continue }
+            for line in section.lines where line.hasPrefix("• ") { buckets[index].append(String(line.dropFirst(2))) }
+        }
+        func key(_ place: String) -> String {
+            place.lowercased().replacingOccurrences(of: #"[^\p{L}\p{N}]+"#, with: " ", options: .regularExpression)
+                .trimmingCharacters(in: .whitespaces)
+        }
+        func score(_ place: String, _ index: Int) -> Int {
+            let words = Set(key(place).split(separator: " ").map(String.init))
+            return locationKeywords[index].filter(words.contains).count
+        }
+        var homes: [String: Int] = [:]
+        for (index, places) in buckets.enumerated() {
+            for place in places {
+                let placeKey = key(place)
+                guard let current = homes[placeKey] else { homes[placeKey] = index; continue }
+                if score(place, index) > score(place, current) { homes[placeKey] = index }
+            }
+        }
+        return locationHeadings.enumerated().map { index, heading in
+            var seen = Set<String>()
+            let kept = buckets[index].filter { place in
+                let placeKey = key(place)
+                return homes[placeKey] == index && seen.insert(placeKey).inserted
+            }
+            return Section(heading: "\(index + 1). \(heading)", lines: kept.isEmpty ? ["• No locations found"] : kept.map { "• " + $0 })
+        }
     }
 }

@@ -87,7 +87,7 @@ enum SeatedLayout {
     static let headingSize: CGFloat = 21
     static let bodySize: CGFloat = 26
     static let tagSize: CGFloat = 22
-    static let footerSize: CGFloat = 19
+    static let footerSize: CGFloat = 21
     static let bodyLineSpacing: CGFloat = 6
 
     static let buttonWidth: CGFloat = 300
@@ -96,8 +96,31 @@ enum SeatedLayout {
     static let buttonSpacing: CGFloat = 48
     static let controlsPadding: CGFloat = 16
 
-    /// Guided travel speed between stops (metres per second).
-    static let walkSpeed: Float = 1.2
+    static let statusLabelSize: CGFloat = 24
+
+    // Walking between stops (the route itself is in StorePath).
+    /// Replica walking speed (metres per second).
+    static let replicaWalkSpeed: Float = 0.9
+    /// Participant's following speed, and the faster pace used to close a large gap.
+    static let viewerWalkSpeed: Float = 0.9
+    static let viewerCatchUpSpeed: Float = 1.1
+    /// Above this gap to the replica, the view uses the catch-up pace.
+    static let followComfortGap: Float = 2.6
+    /// The view waits while closer than this to the replica.
+    static let followMinimumGap: Float = 1.9
+    /// The view starts following once the replica has walked this far.
+    static let followStartDistance: Float = 0.4
+    /// Time to speed up from standing to walking pace (and to slow down again).
+    static let walkRampSeconds: Float = 0.5
+    /// Replica: seconds per 90° turn (eased in and out).
+    static let replicaTurnSecondsPer90: Float = 0.8
+    /// Participant's view: maximum turning speed and its ease-in/out time.
+    static let viewerMaxTurnDegreesPerSecond: Float = 30
+    static let viewerTurnRampSeconds: Float = 0.6
+    /// `.smooth` turns the view slowly; `.fade` fades to black, turns, fades back.
+    /// Switch to `.fade` for a participant who feels motion sick.
+    static let turnStyle: TurnStyle = .smooth
+    static let fadeSeconds: Float = 0.3
 
     static var controlsHeight: CGFloat { buttonHeight + controlsPadding * 2 }
     static var overlayHeight: CGFloat { panelAreaHeight + panelToButtonsGap + controlsHeight }
@@ -387,10 +410,53 @@ private struct GroceryScenarioControls: View {
     }
 }
 
+/// What sits above the buttons: a status line while walking, a loading panel
+/// while the choices are being prepared, or the full explanation panel.
+enum GroceryOverlayMode: Equatable {
+    case status(String)
+    case loading(title: String, stepNumber: Int, stepCount: Int)
+    case panel(GroceryPanelContent)
+}
+
+/// Same frame and header as the explanation panel, so nothing jumps when it fills in.
+private struct GroceryLoadingPanel: View {
+    let title: String
+    let stepNumber: Int
+    let stepCount: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SeatedLayout.sectionSpacing) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.system(size: SeatedLayout.titleSize, weight: .bold))
+                    .foregroundStyle(PanelStyle.green)
+                Spacer(minLength: 24)
+                Text("STEP \(stepNumber) OF \(stepCount)")
+                    .font(.system(size: SeatedLayout.stepLabelSize, weight: .semibold))
+                    .tracking(1)
+                    .foregroundStyle(PanelStyle.green)
+            }
+            HStack(spacing: 16) {
+                ProgressView().tint(PanelStyle.green)
+                Text("Working out your choices…")
+                    .font(.system(size: SeatedLayout.bodySize))
+                    .foregroundStyle(PanelStyle.ink)
+            }
+        }
+        .padding(SeatedLayout.panelPadding)
+        .frame(width: SeatedLayout.panelWidth, alignment: .leading)
+        .background(PanelStyle.paper, in: RoundedRectangle(cornerRadius: SeatedLayout.panelCornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SeatedLayout.panelCornerRadius)
+                .strokeBorder(PanelStyle.green, lineWidth: SeatedLayout.panelBorderWidth)
+        }
+    }
+}
+
 /// Panel above, buttons below, in one fixed-size attachment: the buttons stay
 /// in the same place at every stop and the panel always sits directly above them.
 private struct GroceryScenarioOverlay: View {
-    let panel: GroceryPanelContent?
+    let mode: GroceryOverlayMode
     let nextTitle: String
     let nextEnabled: Bool
     let onEnd: () -> Void
@@ -400,8 +466,20 @@ private struct GroceryScenarioOverlay: View {
         VStack(spacing: SeatedLayout.panelToButtonsGap) {
             ZStack(alignment: .bottom) {
                 Color.clear
-                if let panel {
-                    GroceryPredictionPanel(content: panel).transition(.opacity)
+                switch mode {
+                case .status(let text):
+                    Text(text)
+                        .font(.system(size: SeatedLayout.statusLabelSize, weight: .semibold))
+                        .foregroundStyle(PanelStyle.ink)
+                        .padding(.horizontal, 28).padding(.vertical, 14)
+                        .background(PanelStyle.paper, in: Capsule())
+                        .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
+                        .transition(.opacity)
+                case .loading(let title, let stepNumber, let stepCount):
+                    GroceryLoadingPanel(title: title, stepNumber: stepNumber, stepCount: stepCount)
+                        .transition(.opacity)
+                case .panel(let content):
+                    GroceryPredictionPanel(content: content).transition(.opacity)
                 }
             }
             .frame(width: SeatedLayout.panelWidth, height: SeatedLayout.panelAreaHeight)
@@ -409,7 +487,7 @@ private struct GroceryScenarioOverlay: View {
                 .frame(height: SeatedLayout.controlsHeight)
         }
         .frame(width: SeatedLayout.panelWidth, height: SeatedLayout.overlayHeight)
-        .animation(.easeOut(duration: 0.3), value: panel)
+        .animation(.easeOut(duration: 0.3), value: mode)
     }
 }
 
@@ -452,6 +530,371 @@ private final class SeatedViewerTracking {
     }
 
     func stop() { session.stop() }
+}
+
+// MARK: - Store path (edit the walking route here)
+
+/// A point on the shop floor in store coordinates: `x` runs left (−) to right
+/// (+) across the store and `y` holds the store's z, which runs from the
+/// entrance (≈ 0) down to the checkout (≈ −43).
+typealias FloorPoint = SIMD2<Float>
+
+func degrees(_ value: Float) -> Float { value * .pi / 180 }
+
+enum TurnStyle { case smooth, fade }
+
+/// Yaw 0 faces down the store (−z); positive yaw turns left (towards −x).
+struct StoreStop {
+    let name: String
+    /// Waypoints the replica walks through from its previous stand; the last
+    /// one is where it stands to shop.
+    let replicaPath: [FloorPoint]
+    /// The way the replica faces at its stand (towards the shelf).
+    let replicaFacing: Float
+    /// Waypoints the participant's view follows; the last one is where it settles.
+    let viewerPath: [FloorPoint]
+    /// The way the view faces once settled. The replica stays about 20–30° to
+    /// one side so the panel never hides it.
+    let viewerFacing: Float
+}
+
+struct FloorObstacle {
+    let name: String
+    let minX: Float, maxX: Float, minZ: Float, maxZ: Float
+
+    func distance(to point: FloorPoint) -> Float {
+        let dx = max(minX - point.x, 0, point.x - maxX)
+        let dz = max(minZ - point.y, 0, point.y - maxZ)
+        return (dx * dx + dz * dz).squareRoot()
+    }
+}
+
+enum StorePath {
+    static let replicaStart = FloorPoint(0.1, -1.8)
+    static let replicaStartFacing: Float = 0
+    static let viewerStart = FloorPoint(1.3, 0.4)
+    static let viewerStartFacing: Float = 0
+    /// Minimum clearance between any path and shelves, tables, walls or shoppers.
+    static let clearance: Float = 0.5
+
+    static let stops: [StoreStop] = [
+        // Down the main walkway, then turn left to the produce table.
+        StoreStop(name: "Fresh Produce",
+                  replicaPath: [FloorPoint(0.1, -6.5)], replicaFacing: degrees(90),
+                  viewerPath: [FloorPoint(1.3, -4.4)], viewerFacing: degrees(5)),
+        // On down the walkway, left past the bakery, then right to face the dairy fridge.
+        StoreStop(name: "Dairy & Health",
+                  replicaPath: [FloorPoint(0.1, -12.3), FloorPoint(-1.2, -12.3), FloorPoint(-1.2, -13.35)],
+                  replicaFacing: 0,
+                  viewerPath: [FloorPoint(1.0, -9.6), FloorPoint(0.2, -11.0)], viewerFacing: degrees(5)),
+        // Back out to the right-hand side of the walkway, down past frozen,
+        // then right to the snacks shelf. The view keeps to the left so the
+        // replica never blocks the aisle ahead.
+        StoreStop(name: "Pantry Snacks",
+                  replicaPath: [FloorPoint(0.7, -13.35), FloorPoint(0.7, -22.5)],
+                  replicaFacing: degrees(-90),
+                  viewerPath: [FloorPoint(-0.3, -13.0), FloorPoint(-0.3, -20.3)], viewerFacing: 0),
+        // Along the right-hand side to the beverages shelf.
+        StoreStop(name: "Drinks",
+                  replicaPath: [FloorPoint(0.7, -30.5)], replicaFacing: degrees(-90),
+                  viewerPath: [FloorPoint(-0.3, -28.3)], viewerFacing: 0),
+        // Down to the checkout counter, facing it.
+        StoreStop(name: "At the Checkout",
+                  replicaPath: [FloorPoint(0.7, -41.8)], replicaFacing: 0,
+                  viewerPath: [FloorPoint(-0.3, -39.6)], viewerFacing: 0),
+    ]
+
+    /// Footprints of everything a path must keep clear of. Shopper boxes cover
+    /// their whole walking range, including stepping aside for the replica.
+    static let obstacles: [FloorObstacle] = {
+        var list = [
+            FloorObstacle(name: "Produce table", minX: -2.65, maxX: -0.75, minZ: -8.2, maxZ: -4.8),
+            FloorObstacle(name: "Bakery shelf", minX: -2.13, maxX: -1.57, minZ: -11.22, maxZ: -9.78),
+            FloorObstacle(name: "Dairy fridge", minX: -2.8, maxX: -0.9, minZ: -14.75, maxZ: -14.25),
+            FloorObstacle(name: "Dairy divider (front)", minX: -1.9, maxX: -1.8, minZ: -13.7, maxZ: -13.1),
+            FloorObstacle(name: "Dairy divider (back)", minX: -1.9, maxX: -1.8, minZ: -15.9, maxZ: -15.3),
+            FloorObstacle(name: "Frozen shelf", minX: 1.57, maxX: 2.13, minZ: -19.22, maxZ: -17.78),
+            FloorObstacle(name: "Snacks shelf", minX: 1.57, maxX: 2.13, minZ: -23.22, maxZ: -21.78),
+            FloorObstacle(name: "Household shelf", minX: -2.13, maxX: -1.57, minZ: -27.22, maxZ: -25.78),
+            FloorObstacle(name: "Beverages shelf (left)", minX: -2.13, maxX: -1.57, minZ: -31.22, maxZ: -29.78),
+            FloorObstacle(name: "Beverages shelf (right)", minX: 1.57, maxX: 2.13, minZ: -31.22, maxZ: -29.78),
+            FloorObstacle(name: "Personal care shelf", minX: 1.57, maxX: 2.13, minZ: -35.22, maxZ: -33.78),
+            FloorObstacle(name: "Health shelf", minX: 1.57, maxX: 2.13, minZ: -39.22, maxZ: -37.78),
+            FloorObstacle(name: "Checkout counters", minX: -3.3, maxX: 4.8, minZ: -43.35, maxZ: -42.65),
+            FloorObstacle(name: "Entrance doors", minX: -7.8, maxX: 7.8, minZ: 1.15, maxZ: 1.3),
+            FloorObstacle(name: "Left wall", minX: -7.9, maxX: -7.75, minZ: -47, maxZ: 1.3),
+            FloorObstacle(name: "Right wall", minX: 7.75, maxX: 7.9, minZ: -47, maxZ: 1.3),
+            FloorObstacle(name: "Back wall", minX: -7.8, maxX: 7.8, minZ: -46.9, maxZ: -46.75),
+        ]
+        for (index, z) in [Float(-7), -17, -27, -37].enumerated() {
+            list.append(FloorObstacle(name: "Left outer shelves \(index + 1)", minX: -5.2, maxX: -4.0, minZ: z - 2.75, maxZ: z + 2.75))
+            list.append(FloorObstacle(name: "Right outer shelves \(index + 1)", minX: 4.0, maxX: 5.2, minZ: z - 2.75, maxZ: z + 2.75))
+        }
+        for shopper in shoppers {
+            list.append(FloorObstacle(name: shopper.name, minX: shopper.minX, maxX: shopper.maxX, minZ: shopper.minZ, maxZ: shopper.maxZ))
+        }
+        return list
+    }()
+
+    /// Background shoppers: spawn spot plus the box their animation stays inside.
+    /// buildNPCs() and tick() read their spots from here.
+    struct Shopper { let name: String; let spot: FloorPoint; let minX: Float, maxX: Float, minZ: Float, maxZ: Float }
+    static let shoppers: [Shopper] = [
+        Shopper(name: "Shopper_Beverages", spot: FloorPoint(-3.05, -30.5), minX: -3.65, maxX: -2.8, minZ: -32.75, maxZ: -28.0),
+        Shopper(name: "Shopper_Snacks", spot: FloorPoint(-1.25, -26.5), minX: -1.5, maxX: -0.85, minZ: -26.8, maxZ: -26.2),
+        Shopper(name: "Shopper_Checkout", spot: FloorPoint(-2.6, -39), minX: -3.2, maxX: -2.35, minZ: -41.3, maxZ: -36.5),
+        Shopper(name: "Shopper_AtCheckout", spot: FloorPoint(-1.6, -43), minX: -1.85, maxX: -1.35, minZ: -43.3, maxZ: -42.7),
+        Shopper(name: "Shopper_Produce", spot: FloorPoint(-3.2, -7.5), minX: -3.8, maxX: -2.95, minZ: -8.8, maxZ: -6.0),
+        Shopper(name: "Staff_Restocking", spot: FloorPoint(1.5, -18.5), minX: 1.25, maxX: 1.75, minZ: -18.75, maxZ: -18.25),
+    ]
+}
+
+/// Moves the replica and the participant's viewpoint along one leg of
+/// StorePath. A plain value type: the immersive view steps it every frame and
+/// the clearance check steps exactly the same code offline.
+struct GroceryTripMotion {
+    struct Pose: Equatable {
+        var position: FloorPoint
+        var yaw: Float
+        var forward: FloorPoint { FloorPoint(-sin(yaw), -cos(yaw)) }
+        var right: FloorPoint { FloorPoint(cos(yaw), -sin(yaw)) }
+    }
+    enum Action: Equatable { case turn(Float), walk(FloorPoint) }
+
+    /// The replica's trolley footprint, as distances in front of the replica and half-width.
+    static let trolleyNear: Float = 0.40, trolleyFar: Float = 0.70, trolleyHalfWidth: Float = 0.22
+
+    private(set) var replica: Pose
+    private(set) var viewer: Pose
+    /// Replica speed this step (m/s); drives the walking animation.
+    private(set) var replicaSpeed: Float = 0
+    private(set) var replicaIsTurning = false
+    private(set) var viewerIsMoving = false
+    /// 0…1 black-out used by the `.fade` turn style.
+    private(set) var fadeOpacity: Float = 0
+    var turnStyle: TurnStyle
+
+    private var replicaActions: [Action] = []
+    private var viewerActions: [Action] = []
+    private var replicaFrom: Pose
+    private var viewerFrom: Pose
+    private var replicaElapsed: Float = 0
+    private var viewerElapsed: Float = 0
+    private var viewerSpeed: Float = 0
+    private var replicaTravelled: Float = 0
+    private var viewerStarted = false
+
+    init(turnStyle: TurnStyle = SeatedLayout.turnStyle) {
+        replica = Pose(position: StorePath.replicaStart, yaw: StorePath.replicaStartFacing)
+        viewer = Pose(position: StorePath.viewerStart, yaw: StorePath.viewerStartFacing)
+        replicaFrom = replica
+        viewerFrom = viewer
+        self.turnStyle = turnStyle
+    }
+
+    var replicaArrived: Bool { replicaActions.isEmpty }
+    var isFinished: Bool { replicaActions.isEmpty && viewerActions.isEmpty }
+
+    /// Trolley corners in store coordinates, for clearance checks.
+    var trolleyCorners: [FloorPoint] {
+        [Self.trolleyNear, Self.trolleyFar].flatMap { distance in
+            [Float(-1), 1].map { side in
+                replica.position + replica.forward * distance + replica.right * (side * Self.trolleyHalfWidth)
+            }
+        }
+    }
+
+    mutating func begin(_ stop: StoreStop) {
+        replicaActions = Self.actions(from: replica, through: stop.replicaPath, facing: stop.replicaFacing)
+        viewerActions = Self.actions(from: viewer, through: stop.viewerPath, facing: stop.viewerFacing)
+        replicaFrom = replica; viewerFrom = viewer
+        replicaElapsed = 0; viewerElapsed = 0
+        viewerSpeed = 0; replicaTravelled = 0
+        viewerStarted = false; fadeOpacity = 0
+    }
+
+    /// Jumps straight to a stop (debug previews).
+    mutating func place(at stop: StoreStop) {
+        replica = Pose(position: stop.replicaPath.last ?? replica.position, yaw: stop.replicaFacing)
+        viewer = Pose(position: stop.viewerPath.last ?? viewer.position, yaw: stop.viewerFacing)
+        replicaActions = []; viewerActions = []
+        replicaFrom = replica; viewerFrom = viewer
+    }
+
+    /// Turn to face each waypoint, walk to it, then turn to the final facing.
+    static func actions(from pose: Pose, through points: [FloorPoint], facing: Float) -> [Action] {
+        var actions: [Action] = []
+        var position = pose.position, yaw = pose.yaw
+        for point in points {
+            let delta = point - position
+            guard simd_length(delta) > 0.01 else { continue }
+            let heading = atan2(-delta.x, -delta.y)
+            if abs(angleDifference(heading, yaw)) > degrees(1) { actions.append(.turn(heading)) }
+            actions.append(.walk(point))
+            position = point; yaw = heading
+        }
+        if abs(angleDifference(facing, yaw)) > degrees(1) { actions.append(.turn(facing)) }
+        return actions
+    }
+
+    static func angleDifference(_ a: Float, _ b: Float) -> Float {
+        var difference = (a - b).truncatingRemainder(dividingBy: 2 * .pi)
+        if difference > .pi { difference -= 2 * .pi }
+        if difference < -.pi { difference += 2 * .pi }
+        return difference
+    }
+
+    /// Fraction of a move completed at `time`, with eased start and stop over `ramp` seconds.
+    static func trapezoid(_ time: Float, duration: Float, ramp: Float) -> Float {
+        guard duration > 0 else { return 1 }
+        let ramp = min(ramp, duration / 2)
+        let peak = 1 / (duration - ramp)
+        let acceleration = peak / max(ramp, 0.0001)
+        let t = min(max(time, 0), duration)
+        if t < ramp { return 0.5 * acceleration * t * t }
+        if t < duration - ramp { return 0.5 * acceleration * ramp * ramp + peak * (t - ramp) }
+        let left = duration - t
+        return 1 - 0.5 * acceleration * left * left
+    }
+
+    mutating func step(_ dt: Float) {
+        stepReplica(dt)
+        stepViewer(dt)
+    }
+
+    private mutating func stepReplica(_ dt: Float) {
+        replicaSpeed = 0
+        replicaIsTurning = false
+        guard let action = replicaActions.first else { return }
+        replicaElapsed += dt
+        switch action {
+        case .turn(let target):
+            replicaIsTurning = true
+            let delta = Self.angleDifference(target, replicaFrom.yaw)
+            let duration = max(0.3, abs(delta) / degrees(90) * SeatedLayout.replicaTurnSecondsPer90)
+            let t = min(1, replicaElapsed / duration)
+            replica.yaw = replicaFrom.yaw + delta * t * t * (3 - 2 * t)
+            if t >= 1 { replica.yaw = target; advanceReplica() }
+        case .walk(let target):
+            let ramp = SeatedLayout.walkRampSeconds
+            let duration = simd_distance(replicaFrom.position, target) / SeatedLayout.replicaWalkSpeed + ramp
+            let before = replica.position
+            let progress = Self.trapezoid(replicaElapsed, duration: duration, ramp: ramp)
+            replica.position = replicaFrom.position + (target - replicaFrom.position) * progress
+            let moved = simd_distance(before, replica.position)
+            replicaTravelled += moved
+            replicaSpeed = moved / max(dt, 0.0001)
+            if replicaElapsed >= duration { replica.position = target; advanceReplica() }
+        }
+    }
+
+    private mutating func advanceReplica() {
+        replicaActions.removeFirst()
+        replicaElapsed = 0
+        replicaFrom = replica
+    }
+
+    private mutating func stepViewer(_ dt: Float) {
+        viewerIsMoving = false
+        guard let action = viewerActions.first else { return }
+        if !viewerStarted {
+            guard replicaTravelled >= SeatedLayout.followStartDistance || replicaActions.isEmpty else { return }
+            viewerStarted = true
+        }
+        viewerIsMoving = true
+        viewerElapsed += dt
+        switch action {
+        case .turn(let target):
+            let delta = Self.angleDifference(target, viewerFrom.yaw)
+            switch turnStyle {
+            case .smooth:
+                let ramp = SeatedLayout.viewerTurnRampSeconds
+                let duration = abs(delta) / degrees(SeatedLayout.viewerMaxTurnDegreesPerSecond) + ramp
+                viewer.yaw = viewerFrom.yaw + delta * Self.trapezoid(viewerElapsed, duration: duration, ramp: ramp)
+                if viewerElapsed >= duration { viewer.yaw = target; advanceViewer() }
+            case .fade:
+                let half = SeatedLayout.fadeSeconds
+                if viewerElapsed < half {
+                    fadeOpacity = viewerElapsed / half
+                } else {
+                    viewer.yaw = target
+                    fadeOpacity = max(0, 1 - (viewerElapsed - half) / half)
+                }
+                if viewerElapsed >= 2 * half { fadeOpacity = 0; advanceViewer() }
+            }
+        case .walk(let target):
+            let remaining = simd_distance(viewer.position, target)
+            let gap = simd_distance(viewer.position, replica.position)
+            let acceleration = SeatedLayout.viewerCatchUpSpeed / SeatedLayout.walkRampSeconds
+            var desired: Float = gap > SeatedLayout.followComfortGap ? SeatedLayout.viewerCatchUpSpeed : SeatedLayout.viewerWalkSpeed
+            if !replicaActions.isEmpty && gap < SeatedLayout.followMinimumGap { desired = 0 }
+            desired = min(desired, (2 * acceleration * remaining).squareRoot())
+            viewerSpeed = desired > viewerSpeed ? min(desired, viewerSpeed + acceleration * dt)
+                                                : max(desired, viewerSpeed - acceleration * dt)
+            let stepLength = min(remaining, viewerSpeed * dt)
+            if remaining > 0.0001 { viewer.position += (target - viewer.position) / remaining * stepLength }
+            if remaining - stepLength < 0.003 { viewer.position = target; viewerSpeed = 0; advanceViewer() }
+        }
+    }
+
+    private mutating func advanceViewer() {
+        viewerActions.removeFirst()
+        viewerElapsed = 0
+        viewerFrom = viewer
+    }
+}
+
+/// Debug check that the route keeps clear of the store. It samples the
+/// waypoint lines themselves, then replays the real motion for every leg.
+enum StorePathCheck {
+    static func warnings(turnStyle: TurnStyle = .smooth) -> [String] {
+        var found: [String] = []
+        func note(_ message: String) { if !found.contains(message) { found.append(message) } }
+        func check(_ point: FloorPoint, margin: Float, _ what: String, leg: String) {
+            for obstacle in StorePath.obstacles where obstacle.distance(to: point) < margin {
+                note("\(leg): \(what) within \(margin) m of \(obstacle.name)")
+            }
+        }
+        func sampleLine(_ points: [FloorPoint], from start: FloorPoint, _ what: String, leg: String) {
+            var previous = start
+            for point in points {
+                let samples = max(1, Int(simd_distance(previous, point) / 0.05))
+                for index in 0...samples {
+                    check(previous + (point - previous) * Float(index) / Float(samples), margin: StorePath.clearance, what, leg: leg)
+                }
+                previous = point
+            }
+        }
+        var replicaStand = StorePath.replicaStart, viewerStand = StorePath.viewerStart
+        for stop in StorePath.stops {
+            sampleLine(stop.replicaPath, from: replicaStand, "replica path", leg: stop.name)
+            sampleLine(stop.viewerPath, from: viewerStand, "view path", leg: stop.name)
+            replicaStand = stop.replicaPath.last ?? replicaStand
+            viewerStand = stop.viewerPath.last ?? viewerStand
+        }
+        var motion = GroceryTripMotion(turnStyle: turnStyle)
+        let dt: Float = 1 / 30
+        for stop in StorePath.stops {
+            motion.begin(stop)
+            var time: Float = 0
+            while !motion.isFinished && time < 180 {
+                motion.step(dt); time += dt
+                check(motion.replica.position, margin: StorePath.clearance, "replica", leg: stop.name)
+                check(motion.viewer.position, margin: StorePath.clearance, "participant's view", leg: stop.name)
+                for corner in motion.trolleyCorners {
+                    check(corner, margin: 0.02, "replica's trolley", leg: stop.name)
+                    if simd_distance(corner, motion.viewer.position) < StorePath.clearance {
+                        note("\(stop.name): participant's view within \(StorePath.clearance) m of the replica's trolley")
+                    }
+                }
+                if simd_distance(motion.replica.position, motion.viewer.position) < 1.2 {
+                    note("\(stop.name): participant's view within 1.2 m of the replica")
+                }
+            }
+            if !motion.isFinished { note("\(stop.name): leg did not finish") }
+        }
+        return found
+    }
 }
 
 // MARK: - Batched geometry
@@ -705,38 +1148,43 @@ struct ImmersiveExperienceView: View {
     @Environment(\.dismissImmersiveSpace) var dismissImmersiveSpace
     @Environment(\.openWindow) private var openWindow
 
-    // The world moves for short, guided virtual travel; the trolley stays in
-    // the foreground as a non-interactive visual anchor.
+    // The replica walks the store along StorePath while the world is moved
+    // under the seated participant so their view follows behind it.
     @State private var world = Entity()
     @State private var environmentLight = Entity()
     @State private var pickupInProgress = false
     @State private var lastTick: TimeInterval = 0
     @State private var collectedNames = Set<String>()
     @State private var basketMaterials: [String: [any RealityKit.Material]] = [:]
+    // The replica: an avatar pushing the silver trolley, whose basket fills up.
+    @State private var replica = Entity()
+    @State private var replicaUpper = Entity()
+    @State private var replicaLegs: [Entity] = []
+    @State private var replicaArms: [Entity] = []
     @State private var trolley = Entity()
     @State private var basket = Entity()
-    @State private var itemCounter = Entity()
-    @State private var leftHand = Entity()
-    @State private var rightHand = Entity()
-    @State private var fingers: [Entity] = []
+    @State private var motion = GroceryTripMotion()
+    @State private var walkCycle: Float = 0
+    @State private var strideAmount: Float = 0
+    /// 0 = hands on the trolley handle, 1 = right arm reaching to the shelf.
+    @State private var rightArmReach: Float = 0
     @State private var shoppers: [Entity] = []
     @State private var doors: [Entity] = []
     @State private var titleCard = Entity()
     // Seated placement: `rig` turns the whole scene to the participant's facing
-    // direction; `bodyRig` holds the props modelled for a standing eye height
-    // (trolley, hands, intro card) and is scaled to the measured eye height.
+    // direction; `bodyRig` holds the intro card, modelled for a standing eye
+    // height and scaled to the measured one.
     @State private var rig = Entity()
     @State private var bodyRig = Entity()
     @State private var overlay: Entity?
     @State private var tracking = SeatedViewerTracking()
     @State private var viewerEye = SIMD3<Float>(0, SeatedLayout.fallbackEyeHeight, 0)
     @State private var panelContent: GroceryPanelContent?
-    // Deliberately head-anchored, unlike everything else in this view: a
-    // comfort vignette only works if it stays centred in your actual vision
-    // as you look around, which is the opposite of how the hands/trolley/HUD
-    // are meant to behave (fixed in world space, like your own body).
+    // Head-anchored so they stay centred in the participant's vision: the
+    // comfort vignette while moving, and the black-out for `.fade` turns.
     @State private var vignette = Entity()
     @State private var vignetteOpacity: Float = 0
+    @State private var fadeCover = Entity()
     @State private var products: [String: ModelEntity] = [:]
     @State private var originalColors: [String: UIColor] = [:]
     @State private var outlineNames = Set<String>()
@@ -744,53 +1192,50 @@ struct ImmersiveExperienceView: View {
     @State private var timer: Timer?
     @State private var actionTask: Task<Void, Never>?
     @State private var generationTask: Task<Void, Never>?
-
-    @State private var walkPhase: Float = 0
-    @State private var isWalking: Bool = false
-    @State private var sceneZ: Float = -2
-    @State private var transitionStart: TimeInterval = 0
-    @State private var startZ: Float = -2
-    @State private var targetZ: Float = -2
-    @State private var travelDuration: Float = 2
     @State private var clockTime: Float = 0
 
-    @State private var state = ExperienceState.cutscene
+    @State private var state = ExperienceState.intro
     @State private var steps: [ScenarioStep] = []
     @State private var step = 0
     @State private var sceneReady = false
     @State private var setupError: String?
     @State private var revision: UUID?
 
-    private enum ExperienceState: Equatable { case cutscene, generating, walking, atShelf(Int), endScreen }
+    private enum ExperienceState: Equatable { case intro, walking(Int), atStop(Int) }
 
     // bodyRig coordinates: Y=0 at the floor and an authored eye height of
     // SeatedLayout.authoredEyeHeight (1.6 m); bodyRig's scale maps that onto
     // the participant's measured eye height.
     private let authoredEye = SeatedLayout.authoredEyeHeight
-    private let trolleyRest = SIMD3<Float>(0, 0, -0.8)
-    private let leftRest = SIMD3<Float>(-0.22, 1.6 - 0.44, -0.58)
-    private let rightRest = SIMD3<Float>(0.22, 1.6 - 0.44, -0.58)
-    // Low and to the right, so the reaching hand never crosses the panel or buttons.
-    private let reachPosition = SIMD3<Float>(0.40, 1.6 - 0.42, -0.62)
-
-    // Step -> how far (metres) the scene has moved forward from the entrance
-    // by the time that step's zone is reached. Zone anchors sit at local
-    // z ~= -offset so they land near the fixed viewer position once reached.
-    // With 10 zones now (entrance/produce/bakery/dairy/frozen/snacks/
-    // household/beverages/personal care/health/checkout), only the 5 that
-    // carry an AI step need an offset here — the other 4 are pass-through.
-    private let stepOffsets: [Float] = [7, 15, 23, 31, 41.3]
+    // Shoulder angles for the replica's arms: on the trolley handle, and reaching to a shelf.
+    private let pushingArmAngle = degrees(50)
+    private let reachingArmAngle = degrees(95)
 
     private var nextControlTitle: String {
-        guard !steps.isEmpty else { return "Preparing…" }
-        guard case .atShelf(let current) = state else { return "Preparing…" }
-        return current == steps.count - 1 ? "FINISH" : "NEXT →"
+        switch state {
+        case .walking: return "Walking…"
+        case .atStop(let current) where panelContent != nil && !pickupInProgress:
+            return current == StorePath.stops.count - 1 ? "FINISH" : "NEXT →"
+        default: return "Preparing…"
+        }
     }
 
     private var nextControlIsEnabled: Bool {
-        guard !steps.isEmpty, !pickupInProgress else { return false }
-        guard case .atShelf = state else { return false }
-        return true
+        guard case .atStop = state else { return false }
+        return panelContent != nil && !pickupInProgress
+    }
+
+    private var overlayMode: GroceryOverlayMode {
+        switch state {
+        case .intro:
+            return .status("Your replica is getting ready…")
+        case .walking(let next):
+            let name = StorePath.stops[next].name
+            return .status(name == "At the Checkout" ? "Walking to the checkout…" : "Walking to \(name)…")
+        case .atStop(let current):
+            if let panelContent { return .panel(panelContent) }
+            return .loading(title: StorePath.stops[current].name, stepNumber: current + 1, stepCount: StorePath.stops.count)
+        }
     }
 
     var body: some View {
@@ -811,17 +1256,13 @@ struct ImmersiveExperienceView: View {
                 try buildCheckout()
                 try buildNPCs()
                 try buildTrolley()
-                buildItemCounter()
-                leftHand = makeHand(left:true)
-                rightHand = makeHand(left:false)
-                leftHand.position = leftRest; rightHand.position = rightRest
+                buildReplica()
                 titleCard.name = "TitleCard"; titleCard.position = [0, authoredEye - 0.1, -1.3]
                 buildVignette()
+                buildFadeCover()
                 try buildEnvironmentFill()
                 content.add(environmentLight)
-                world.position = [0,0,sceneZ]
                 rig.name = "SeatedRig"; bodyRig.name = "BodyRig"
-                bodyRig.addChild(trolley); bodyRig.addChild(leftHand); bodyRig.addChild(rightHand)
                 bodyRig.addChild(titleCard)
                 rig.addChild(world); rig.addChild(bodyRig)
                 // Attachments are already sized in metres from their SwiftUI
@@ -831,15 +1272,21 @@ struct ImmersiveExperienceView: View {
                     rig.addChild(controls)
                     overlay = controls
                 }
+                applyMotion()
                 // Hidden until it has been turned to face the seated participant.
                 rig.isEnabled = false
                 content.add(rig)
                 content.add(vignette)
+                content.add(fadeCover)
                 let count = [world,bodyRig].reduce(0) { $0 + entityCount($1) }
                 print("[Scenario] Store entity count: \(count)")
                 // Raised from 900: 4 more shelf-based zones (~40 named
                 // products each) were added in the Section 4 store expansion.
                 assert(count < 1400,"Supermarket exceeds entity budget: \(count)")
+                #if DEBUG
+                let warnings = StorePathCheck.warnings(turnStyle: motion.turnStyle)
+                print(warnings.isEmpty ? "[Scenario] Store path clearance check passed" : "[Scenario] Store path warnings:\n" + warnings.joined(separator: "\n"))
+                #endif
                 sceneReady = true
             } catch {
                 setupError = "The supermarket could not be loaded. Close the experience and try again."
@@ -847,7 +1294,7 @@ struct ImmersiveExperienceView: View {
         } attachments: {
             Attachment(id: "ExperienceOverlay") {
                 GroceryScenarioOverlay(
-                    panel: panelContent,
+                    mode: overlayMode,
                     nextTitle: nextControlTitle,
                     nextEnabled: nextControlIsEnabled,
                     onEnd: endControlTapped,
@@ -866,7 +1313,7 @@ struct ImmersiveExperienceView: View {
             revision = appState.dataRevision
             await placeForSeatedViewer(initial: true)
             rig.isEnabled = true
-            startTimer(); runCutscene()
+            startTimer(); runIntro()
         }
         .onChange(of: appState.dataRevision) { _, _ in close(completed:false) }
         .onDisappear { stop() }
@@ -891,7 +1338,7 @@ struct ImmersiveExperienceView: View {
             }
             for child in entity.children { receive(child) }
         }
-        for entity in [world,trolley,leftHand,rightHand] { receive(entity) }
+        for entity in [world,bodyRig] { receive(entity) }
     }
 
     private func packageName(tag: String, type: Int) -> String {
@@ -942,8 +1389,9 @@ struct ImmersiveExperienceView: View {
                 try buildAisleSign(labels[row],x:x,z:z+2.8)
             }
         }
+        // High on the right, ahead of the starting point (it used to sit on the start line).
         let note = Market.text("* Demonstration products and prices",width:1.4,height:0.08,size:0.035,color:.darkGray)
-        note.position = [1.2,1.8,0]; world.addChild(note)
+        note.position = [2.6,2.4,-3.0]; world.addChild(note)
     }
 
     private func entityCount(_ e: Entity) -> Int { 1 + e.children.reduce(0) { $0 + entityCount($1) } }
@@ -1322,11 +1770,6 @@ struct ImmersiveExperienceView: View {
             let x = Float(-2.4) + Float(index)*Float(1.8)
             // Terminals at the lane's left end: the centre lane's sat behind the END/FINISH buttons.
             world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x-0.65,1.02,z+0.15],.darkGray))
-            let openSign = Entity(); openSign.position = [x,2.4,z]
-            openSign.addChild(ModelEntity(mesh:.generateSphere(radius:0.06), materials:[Market.material(Market.green)]))
-            let openText = Market.text("OPEN",width:0.18,height:0.05,size:0.032,color:.white,bold:true)
-            openText.position = [-0.06,0.09,0.05]; openSign.addChild(openText)
-            world.addChild(openSign)
         }
         var kiosks = StoreMesh()
         for index in 0..<2 {
@@ -1395,7 +1838,7 @@ struct ImmersiveExperienceView: View {
 
     /// Populates `shoppers` in a fixed order — tick() switches on index to
     /// give each one its own behaviour. Indices: 0 beverages walker,
-    /// 1 snacks browser, 2 walking-to-checkout, 3 at-checkout lean,
+    /// 1 household browser, 2 walking near the checkout, 3 at-checkout lean,
     /// 4 produce trolley-pusher, 5 staff restocking (no trolley/basket).
     private func buildNPCs() throws {
         let outfits: [UIColor] = [
@@ -1403,7 +1846,8 @@ struct ImmersiveExperienceView: View {
             UIColor(red:0.52,green:0.52,blue:0.55,alpha:1),
             UIColor(red:0.72,green:0.15,blue:0.15,alpha:1),
             UIColor(red:0.82,green:0.72,blue:0.58,alpha:1),
-            UIColor(red:0.18,green:0.18,blue:0.20,alpha:1),
+            // Not black: the replica is the only shopper in a black top.
+            UIColor(red:0.42,green:0.34,blue:0.55,alpha:1),
             UIColor(red:0.22,green:0.52,blue:0.28,alpha:1)
         ]
         let skins: [UIColor] = [
@@ -1412,35 +1856,38 @@ struct ImmersiveExperienceView: View {
             UIColor(red:0.92,green:0.80,blue:0.68,alpha:1)
         ]
 
-        // Positions re-anchored to the Section 4 10-zone layout (beverages
-        // z:-30.5, snacks z:-22.5, checkout z:-43, produce z:-6.5 unchanged).
-        let beveragesWalker = makeNPC(position:[-1.2,0,-30.5],name:"Shopper_Beverages",outfit:outfits[0],skin:skins[0])
+        // Spots come from StorePath.shoppers so the route keeps clear of them.
+        func spot(_ index: Int) -> SIMD3<Float> {
+            let point = StorePath.shoppers[index].spot
+            return [point.x, 0, point.y]
+        }
+        let beveragesWalker = makeNPC(position:spot(0),name:"Shopper_Beverages",outfit:outfits[0],skin:skins[0])
         let trolley0 = makeMiniTrolley(); trolley0.position = [0,0,0.32]; beveragesWalker.addChild(trolley0)
         world.addChild(beveragesWalker); shoppers.append(beveragesWalker)
 
-        let snacksBrowser = makeNPC(position:[1.2,0,-22.5],name:"Shopper_Snacks",outfit:outfits[1],skin:skins[1])
-        let basket1 = makeMiniBasket(); basket1.position = [0.22,0.75,0]; snacksBrowser.addChild(basket1)
-        world.addChild(snacksBrowser); shoppers.append(snacksBrowser)
+        let householdBrowser = makeNPC(position:spot(1),name:"Shopper_Snacks",outfit:outfits[1],skin:skins[1])
+        let basket1 = makeMiniBasket(); basket1.position = [0.22,0.75,0]; householdBrowser.addChild(basket1)
+        world.addChild(householdBrowser); shoppers.append(householdBrowser)
 
-        let checkoutWalker = makeNPC(position:[-0.7,0,-38],name:"Shopper_Checkout",outfit:outfits[2],skin:skins[2])
+        let checkoutWalker = makeNPC(position:spot(2),name:"Shopper_Checkout",outfit:outfits[2],skin:skins[2])
         let trolley2 = makeMiniTrolley(); trolley2.position = [0,0,0.32]; checkoutWalker.addChild(trolley2)
         world.addChild(checkoutWalker); shoppers.append(checkoutWalker)
 
-        let atCheckout = makeNPC(position:[-1.6,0,-43],name:"Shopper_AtCheckout",outfit:outfits[3],skin:skins[2])
+        let atCheckout = makeNPC(position:spot(3),name:"Shopper_AtCheckout",outfit:outfits[3],skin:skins[2])
         world.addChild(atCheckout); shoppers.append(atCheckout)
 
-        let produceWalker = makeNPC(position:[-1.3,0,-6.5],name:"Shopper_Produce",outfit:outfits[4],skin:skins[0])
+        let produceWalker = makeNPC(position:spot(4),name:"Shopper_Produce",outfit:outfits[4],skin:skins[0])
         let trolley4 = makeMiniTrolley(); trolley4.position = [0,0,0.32]; produceWalker.addChild(trolley4)
         world.addChild(produceWalker); shoppers.append(produceWalker)
 
-        let staff = makeNPC(position:[1.5,0,-18.5],name:"Staff_Restocking",outfit:outfits[5],skin:skins[1])
+        let staff = makeNPC(position:spot(5),name:"Staff_Restocking",outfit:outfits[5],skin:skins[1])
         world.addChild(staff); shoppers.append(staff)
     }
 
-    // MARK: - Trolley (unchanged mechanics, non-metallic frame per earlier fix)
+    // MARK: - Trolley (the replica pushes this one; see buildReplica)
 
     private func buildTrolley() throws {
-        trolley.name = "StationaryTrolley"; trolley.position = trolleyRest
+        trolley.name = "ReplicaTrolley"
         var wire = StoreMesh()
         let w: Float = 0.52, d: Float = 0.34, bottom: Float = 0.62, top: Float = 1
         for y in [bottom,top] {
@@ -1483,49 +1930,76 @@ struct ImmersiveExperienceView: View {
         basket.name = "TrolleyBasket"; basket.position = [0,0.70,0]; trolley.addChild(basket)
     }
 
-    // MARK: - Item counter (Section 9: small spatial UI as light feedback)
+    // MARK: - Replica avatar
 
-    private func buildItemCounter() {
-        itemCounter.name = "ItemCounter"
-        itemCounter.position = [0.26,1.05,0.05]
-        trolley.addChild(itemCounter)
-    }
-
-    /// Unobtrusive by design: stays hidden until there's actually something
-    /// to report, rather than showing "0" the whole time.
-    private func updateItemCounterDisplay() {
-        itemCounter.children.removeAll()
-        let count = basket.children.count
-        guard count > 0 else { return }
-        itemCounter.addChild(Market.box("ItemCounterBadge",[0.10,0.05,0.006],[0,0,0],Market.green))
-        let text = Market.text("\(count)",width:0.08,height:0.035,size:0.030,color:.white,bold:true)
-        text.position = [-0.028,0.010,0.006]
-        itemCounter.addChild(text)
-    }
-
-    private func makeHand(left: Bool) -> Entity {
-        let root = Entity(); root.name = left ? "LeftHand" : "RightHand"
-        let skin = Market.material(Market.skin,roughness:0.8)
-        let palm = ModelEntity(mesh:.generateBox(size:[0.08,0.02,0.10],cornerRadius:0.009),materials:[skin])
-        root.addChild(palm)
-        let forearm = ModelEntity(mesh:.generateBox(size:[0.054,0.24,0.054],cornerRadius:0.027),materials:[skin])
-        forearm.position = [0,-0.025,0.14]; forearm.orientation = simd_quatf(angle:Float.pi/Float(2),axis:[1,0,0]); root.addChild(forearm)
-        for index in 0..<4 {
-            let pivot = Entity(); pivot.name = "Finger_\(index)"
-            let x = Float(-0.028) + Float(index)*Float(0.018)
-            pivot.position = [x,0,-0.045]
-            let finger = ModelEntity(mesh:.generateCylinder(height:0.06,radius:0.0075),materials:[skin])
-            finger.position = [0,0,-0.03]
-            finger.orientation = simd_quatf(angle:Float.pi/Float(2),axis:[1,0,0]); pivot.addChild(finger)
-            root.addChild(pivot); if !left { fingers.append(pivot) }
+    /// The participant's replica: the same simple-shape style as the other
+    /// shoppers, with hip and shoulder pivots so it can walk, push the silver
+    /// trolley and reach to a shelf.
+    private func buildReplica() {
+        replica.name = "Replica"
+        let outfit = UIColor(red:0.18,green:0.18,blue:0.20,alpha:1)
+        let skin = UIColor(red:0.87,green:0.72,blue:0.58,alpha:1)
+        let trousers = UIColor(red:0.15,green:0.15,blue:0.18,alpha:1)
+        replicaUpper.name = "ReplicaUpperBody"
+        replica.addChild(replicaUpper)
+        let torso = ModelEntity(mesh:.generateBox(size:[0.32,0.52,0.18],cornerRadius:0.06),materials:[Market.material(outfit)])
+        torso.position = [0,1.02,0]; replicaUpper.addChild(torso)
+        let head = ModelEntity(mesh:.generateSphere(radius:0.115),materials:[Market.material(skin)])
+        head.position = [0,1.42,0]; replicaUpper.addChild(head)
+        replicaArms = []
+        for side: Float in [-1,1] {
+            let shoulder = Entity(); shoulder.name = side < 0 ? "ReplicaArmLeft" : "ReplicaArmRight"
+            shoulder.position = [side*0.20,1.22,0]
+            let arm = ModelEntity(mesh:.generateCylinder(height:0.44,radius:0.042),materials:[Market.material(outfit)])
+            arm.position = [0,-0.22,0]; shoulder.addChild(arm)
+            let hand = ModelEntity(mesh:.generateSphere(radius:0.045),materials:[Market.material(skin)])
+            hand.position = [0,-0.47,0]; shoulder.addChild(hand)
+            shoulder.orientation = simd_quatf(angle:pushingArmAngle,axis:[1,0,0])
+            replicaUpper.addChild(shoulder); replicaArms.append(shoulder)
         }
-        let thumb = ModelEntity(mesh:.generateCylinder(height:0.055,radius:0.009),materials:[skin])
-        let sign: Float = left ? 1 : -1
-        thumb.position = [sign*0.045,0,-0.015]
-        thumb.orientation = simd_quatf(angle:sign*Float(0.8),axis:[0,0,1]); root.addChild(thumb)
-        root.scale = SIMD3<Float>(repeating:0.6)
-        root.orientation = simd_quatf(angle:Float(-0.3),axis:[1,0,0])
-        return root
+        replicaLegs = []
+        for side: Float in [-1,1] {
+            let hip = Entity(); hip.name = side < 0 ? "ReplicaLegLeft" : "ReplicaLegRight"
+            hip.position = [side*0.09,0.75,0]
+            let leg = ModelEntity(mesh:.generateCylinder(height:0.70,radius:0.048),materials:[Market.material(trousers)])
+            leg.position = [0,-0.35,0]; hip.addChild(leg)
+            hip.addChild(Market.box("Shoe",[0.10,0.08,0.18],[0,-0.71,-0.035],.darkGray))
+            replica.addChild(hip); replicaLegs.append(hip)
+        }
+        // The silver trolley, scaled to the avatar, with its handle under the hands.
+        trolley.scale = SIMD3<Float>(repeating:0.85)
+        trolley.position = [0,0,-0.55]
+        replica.addChild(trolley)
+        world.addChild(replica)
+    }
+
+    /// Places the replica and moves the world so the participant sees the scene
+    /// from the view pose. Height never changes and the horizon stays level.
+    private func applyMotion() {
+        let viewer = motion.viewer
+        let turn = simd_quatf(angle:-viewer.yaw,axis:[0,1,0])
+        world.orientation = turn
+        world.position = -turn.act(SIMD3<Float>(viewer.position.x,0,viewer.position.y))
+        replica.position = [motion.replica.position.x,0,motion.replica.position.y]
+        replica.orientation = simd_quatf(angle:motion.replica.yaw,axis:[0,1,0])
+    }
+
+    /// Legs swing and the upper body bobs slightly only while the replica moves.
+    private func animateReplica(_ dt: Float) {
+        let walking = min(Float(1), motion.replicaSpeed / SeatedLayout.replicaWalkSpeed)
+        let target = max(walking, motion.replicaIsTurning ? 0.5 : 0)
+        strideAmount += (target - strideAmount) * min(Float(1), dt * 8)
+        if strideAmount > 0.01 { walkCycle += dt * Float(2) * .pi * 1.7 }
+        let swing = sin(walkCycle) * strideAmount
+        for (index, hip) in replicaLegs.enumerated() {
+            hip.orientation = simd_quatf(angle:swing * degrees(24) * (index == 0 ? 1 : -1),axis:[1,0,0])
+        }
+        replicaUpper.position.y = abs(sin(walkCycle)) * 0.012 * strideAmount
+        for (index, shoulder) in replicaArms.enumerated() {
+            let reach = index == 1 ? rightArmReach : 0
+            let base = pushingArmAngle + (reachingArmAngle - pushingArmAngle) * reach
+            shoulder.orientation = simd_quatf(angle:base + swing * degrees(3) * (1 - reach),axis:[1,0,0])
+        }
     }
 
     // MARK: - Comfort vignette (Section 3)
@@ -1562,6 +2036,27 @@ struct ImmersiveExperienceView: View {
             material.blending = .transparent(opacity:.init(floatLiteral:opacity))
             segment.model?.materials = [material]
         }
+    }
+
+    /// Full-view black-out for the `.fade` turn style.
+    private func buildFadeCover() {
+        let anchor = AnchorEntity(.head)
+        anchor.name = "FadeCoverAnchor"
+        var material = UnlitMaterial(color:.black)
+        material.blending = .transparent(opacity:.init(floatLiteral:0))
+        let cover = ModelEntity(mesh:.generateBox(size:[3,3,0.01]),materials:[material])
+        cover.name = "FadeCover"; cover.position = [0,0,-0.3]
+        anchor.addChild(cover)
+        fadeCover.addChild(anchor)
+        fadeCover.isEnabled = false
+    }
+
+    private func updateFadeCover(_ opacity: Float) {
+        guard let cover = fadeCover.findEntity(named:"FadeCover") as? ModelEntity else { return }
+        fadeCover.isEnabled = opacity > 0.001
+        var material = UnlitMaterial(color:.black)
+        material.blending = .transparent(opacity:.init(floatLiteral:opacity))
+        cover.model?.materials = [material]
     }
 
     // MARK: - Seated placement
@@ -1628,19 +2123,19 @@ struct ImmersiveExperienceView: View {
 
     // MARK: - Sequencing and lifecycle
 
-    private func runCutscene() {
+    /// Intro card, then the replica sets off for the first stop while the
+    /// on-device model works out all five stops in the background.
+    private func runIntro() {
         #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-fade") { motion.turnStyle = .fade }
         if ProcessInfo.processInfo.arguments.contains("--preview-stop") {
-            sceneZ = stepOffsets[0]; world.position = [0,0,sceneZ]
-            state = .generating; generate(); return
+            motion.place(at: StorePath.stops[0]); applyMotion()
+            generate(); arrive(at: 0); return
         }
         #endif
         actionTask?.cancel()
         actionTask = Task { @MainActor in
-            state = .cutscene
-            sceneZ = -2; world.position = [0,0,sceneZ]
-            pickupInProgress = false
-            for door in doors { door.position.x = door.name == "DoorLeft" ? -0.48 : 0.48 }
+            state = .intro
             titleCard.children.removeAll()
             let backing = ModelEntity(mesh:.generateBox(size:[1.42,0.34,0.01],cornerRadius:0.02),materials:[UnlitMaterial(color:Market.green)])
             backing.position = [0,-0.05,0]; titleCard.addChild(backing)
@@ -1650,20 +2145,13 @@ struct ImmersiveExperienceView: View {
             intro.position = [-0.65,-0.04,0.01]; titleCard.addChild(intro)
             titleCard.scale = .init(repeating:0.001)
             titleCard.move(to:Transform(scale:.one,translation:titleCard.position),relativeTo:titleCard.parent,duration:0.4,timingFunction:.easeOut)
+            generate()
             do {
-                // Long enough to read the intro card before the doors open.
+                // Long enough to read the intro card before the replica sets off.
                 try await Task.sleep(for:.milliseconds(4500))
-                for door in doors {
-                    let sign: Float = door.name == "DoorLeft" ? -1 : 1
-                    door.move(to:Transform(translation:[sign*0.9,1.4,1.2]),relativeTo:world,duration:0.8,timingFunction:.easeInOut)
-                }
-                try await Task.sleep(for:.milliseconds(900))
-                beginWalk(to:0)
-                while isWalking { try await Task.sleep(for:.milliseconds(32)) }
                 titleCard.move(to:Transform(scale:.init(repeating:0.001),translation:titleCard.position),relativeTo:titleCard.parent,duration:0.3,timingFunction:.easeIn)
                 try Task.checkCancellation()
-                state = .generating
-                generate()
+                beginLeg(to: 0)
             } catch { }
         }
     }
@@ -1677,7 +2165,6 @@ struct ImmersiveExperienceView: View {
             print("[Scenario] Generated \(result.count) steps, first: \(result.first?.title ?? "none") — \(result.first?.reasoning.prefix(80) ?? "")")
             guard !Task.isCancelled, revision == appState.dataRevision else { return }
             steps = result
-            advanceToStep(0)
         }
     }
 
@@ -1687,63 +2174,65 @@ struct ImmersiveExperienceView: View {
     }
 
     private func nextControlTapped() {
-        print("[Scenario] NEXT tapped — state: \(state), steps: \(steps.count), pickup: \(pickupInProgress)")
-        guard case .atShelf(let current) = state, !pickupInProgress, !steps.isEmpty else {
-            print("[Scenario] NEXT ignored while preparing or moving")
+        print("[Scenario] NEXT tapped — state: \(state), panel ready: \(panelContent != nil), pickup: \(pickupInProgress)")
+        guard case .atStop(let current) = state, panelContent != nil, !pickupInProgress else {
+            print("[Scenario] NEXT ignored while preparing or walking")
             return
         }
-        if current == steps.count - 1 {
+        if current == StorePath.stops.count - 1 {
             print("[Scenario] FINISH tapped — completing Grocery Shopping")
             close(completed:true)
         } else {
-            advanceToStep(current + 1)
+            beginLeg(to: current + 1)
         }
     }
 
-    private func beginWalk(to targetOffset: Float) {
+    /// The replica walks the next leg of StorePath; tick() advances it and
+    /// calls arrive(at:) once both the replica and the view have settled.
+    private func beginLeg(to next: Int) {
+        guard StorePath.stops.indices.contains(next) else { return }
+        actionTask?.cancel()
+        restoreHighlights()
         panelContent = nil
-        startZ = sceneZ; targetZ = targetOffset
-        let distance = abs(targetZ-startZ)
-        travelDuration = max(Float(0.8), distance / SeatedLayout.walkSpeed)
-        transitionStart = Date.timeIntervalSinceReferenceDate; walkPhase = 0; isWalking = true
-        state = .walking
-        print("[Scenario] Guided movement to stop \(step + 1)")
+        step = next
+        motion.begin(StorePath.stops[next])
+        state = .walking(next)
+        print("[Scenario] Replica walking to stop \(next + 1): \(StorePath.stops[next].name)")
+        #if DEBUG
+        debugEndWhileWalking(leg: next)
+        #endif
     }
 
-    private func advanceToStep(_ next: Int) {
-        guard steps.indices.contains(next), stepOffsets.indices.contains(next) else { return }
+    /// At the stand: wait for the model if needed, pick the items into the
+    /// trolley, then show the explanation panel.
+    private func arrive(at index: Int) {
+        state = .atStop(index)
+        print("[Scenario] Arrived at stop \(index + 1)")
         actionTask?.cancel()
-        step = next
-        print("[Scenario] Step transition -> \(next)")
         actionTask = Task { @MainActor in
             do {
-                restoreHighlights()
-                beginWalk(to:stepOffsets[next])
-                while isWalking { try await Task.sleep(for:.milliseconds(32)) }
-                try Task.checkCancellation()
-                state = .atShelf(next)
                 pickupInProgress = true
                 defer { pickupInProgress = false }
-                setHighlight(step:next,on:true)
                 await placeForSeatedViewer(initial: false)
+                while steps.isEmpty { try await Task.sleep(for:.milliseconds(100)) }
                 try Task.checkCancellation()
-                panelContent = GroceryPanelContent(step: steps[next], stepIndex: next, stepCount: steps.count)
-                try await Task.sleep(for:.milliseconds(1000))
-                try Task.checkCancellation()
-                if !steps[next].isCheckout { try await reachAndPlace(step:next) }
-                else {
-                    // Checkout: nothing new to grab — the grand-reveal glow
-                    // across every product already placed is the moment.
-                    for tick in 0..<94 {
-                        let progress = Float(tick)/Float(93)
-                        setAllHighlightStrength(sin(progress*Float.pi))
+                guard steps.indices.contains(index) else { return }
+                setHighlight(step:index,on:true)
+                if steps[index].isCheckout {
+                    // Checkout: nothing new to pick — the basket glows instead.
+                    for tick in 0..<60 {
+                        setAllHighlightStrength(sin(Float(tick)/Float(59)*Float.pi))
                         try await Task.sleep(for:.milliseconds(32))
                     }
-                    restoreHighlights()
+                    setAllHighlightStrength(0)
+                } else {
+                    try await replicaPick(step:index)
                 }
+                try Task.checkCancellation()
+                panelContent = GroceryPanelContent(step: steps[index], stepIndex: index, stepCount: steps.count)
             } catch { }
             #if DEBUG
-            debugAutoAdvance(from: next)
+            debugAutoAdvance(from: index)
             #endif
         }
     }
@@ -1751,15 +2240,29 @@ struct ImmersiveExperienceView: View {
     #if DEBUG
     /// The visionOS simulator cannot pinch attachment buttons, so these launch
     /// arguments press them: `--preview-autoplay` taps NEXT/FINISH at every
-    /// stop; `--preview-end-at N` taps END on arrival at zero-based stop N.
+    /// stop; `--preview-end-at N` taps END once the panel shows at zero-based
+    /// stop N; `--preview-end-walking N` taps END 4 s into the walk to stop N.
     private func debugAutoAdvance(from current: Int) {
         let arguments = ProcessInfo.processInfo.arguments
         let endAt = arguments.firstIndex(of: "--preview-end-at").flatMap { arguments.indices.contains($0+1) ? Int(arguments[$0+1]) : nil }
-        guard arguments.contains("--preview-autoplay") || endAt != nil else { return }
+        let endWalking = arguments.firstIndex(of: "--preview-end-walking").flatMap { arguments.indices.contains($0+1) ? Int(arguments[$0+1]) : nil }
+        guard arguments.contains("--preview-autoplay") || endAt != nil || endWalking != nil else { return }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(5))
-            guard state == .atShelf(current) else { return }
+            guard state == .atStop(current) else { return }
             if endAt == current { endControlTapped() } else { nextControlTapped() }
+        }
+    }
+
+    private func debugEndWhileWalking(leg: Int) {
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--preview-end-walking"), arguments.indices.contains(index+1),
+              Int(arguments[index+1]) == leg else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
+            guard state == .walking(leg) else { return }
+            print("[Scenario] Debug END while walking")
+            endControlTapped()
         }
     }
     #endif
@@ -1776,99 +2279,81 @@ struct ImmersiveExperienceView: View {
         let dt = Float(min(0.05,max(0.001,lastTick == 0 ? 0.016 : now-lastTick)))
         lastTick = now
         clockTime += dt
-        // Index order matches buildNPCs(): 0 beverages walker, 1 snacks
-        // browser, 2 walking-to-checkout, 3 at-checkout lean, 4 produce
-        // trolley-pusher, 5 staff restocking. Base positions here mirror
-        // each NPC's spawn position in buildNPCs().
-        let depthScale: Float = 1
-        let baseX: [Float] = [-1.2, 1.2, -0.7, -1.6, -1.3, 1.5]
-        // Section 6: light reactive AI. NPCs are children of `world`, which
-        // scrolls to simulate walking, so an NPC's position in the fixed
-        // (cart/viewer) frame is its local position offset by how far the
-        // scene has moved — the same "offset ≈ -localZ" composition used
-        // everywhere else in this file for placing zones relative to the
-        // walk. The trolley is the cart's actual fixed position, not a
-        // hardcoded guess.
-        let cartZ = trolley.position.z
-        let reactionRadius: Float = 2.5
-        for (index,shopper) in shoppers.enumerated() {
-            var xOffset: Float = 0
-            switch index {
-            case 0:
-                let sway = sin(clockTime*Float(2)*Float.pi/Float(4))
-                shopper.position.z = (-30.5 + sway*Float(2))*depthScale
-                shopper.orientation = simd_quatf(angle:sway*Float(6)*Float.pi/Float(180),axis:[0,1,0])
-            case 1:
-                xOffset = sin(clockTime*Float(2)*Float.pi/Float(2.5))*Float(0.02)
-            case 2:
-                shopper.position.z = (-39 + sin(clockTime * 0.25) * 2)*depthScale
-            case 3:
-                shopper.position.y = sin(clockTime*Float(2)*Float.pi/Float(3))*Float(0.03)
-            case 4:
-                shopper.position.z = (-7.5 + sin(clockTime * 0.35) * 1.0)*depthScale
-            case 5:
-                let bend = max(Float(0),sin(clockTime*Float(2)*Float.pi/Float(2.2)))
-                shopper.orientation = simd_quatf(angle:bend*Float(0.35),axis:[1,0,0])
-            default: break
-            }
-            let worldZ = shopper.position.z + world.position.z
-            let distance = simd_length(SIMD2<Float>(shopper.position.x+world.position.x-trolley.position.x,worldZ-cartZ))
-            let proximity = max(Float(0), Float(1) - distance/reactionRadius)
-            if [0,2,4].contains(index) {
-                for (name, sign): (String, Float) in [("WalkingArmLeft",1),("WalkingArmRight",-1),("WalkingLegLeft",-1),("WalkingLegRight",1)] {
-                    shopper.findEntity(named:name)?.orientation = simd_quatf(angle:sin(clockTime*3.5)*0.18*sign*(1-proximity),axis:[1,0,0])
-                }
-            }
-            if index == 5 {
-                // Staff pauses restocking rather than sidestepping.
-                if proximity > Float(0.3) { shopper.orientation = simd_quatf(angle:0,axis:[1,0,0]) }
-            } else {
-                let sidestep = proximity * Float(0.35) * (baseX[index] < 0 ? Float(-1) : Float(1))
-                shopper.position.x = baseX[index] + xOffset + sidestep
-            }
+        if case .walking(let leg) = state {
+            motion.step(dt)
+            if motion.isFinished { arrive(at: leg) }
         }
+        applyMotion()
+        animateReplica(dt)
+        updateFadeCover(motion.fadeOpacity)
+        animateShoppers()
         // Golden outlines breathe between ~1.06x and ~1.10x over ~0.9s.
         for name in outlineNames {
             guard let outline = world.findEntity(named:name) else { continue }
             outline.scale = SIMD3<Float>(repeating: Float(1.08)+Float(0.02)*sin(clockTime*Float(2)*Float.pi/Float(0.9)))
         }
-        let moving = isWalking
-        let vignetteTarget: Float = moving ? 0.35 : 0
+        let vignetteTarget: Float = motion.viewerIsMoving ? 0.35 : 0
         vignetteOpacity += (vignetteTarget-vignetteOpacity) * Float(0.08)
         updateVignetteOpacity(vignetteOpacity)
-        guard isWalking else { return }
-        let elapsed = Float(Date.timeIntervalSinceReferenceDate-transitionStart)
-        walkPhase = elapsed
-        let t = min(Float(1),elapsed/max(travelDuration,Float(0.01)))
-        // Smooth start and stop; the horizon stays level for seated comfort
-        // (no head bob, sway or trolley roll).
-        let eased = t*t*(Float(3)-Float(2)*t)
-        sceneZ = startZ+(targetZ-startZ)*eased
-        world.position = SIMD3<Float>(0,0,sceneZ)
-        if t >= 1 {
-            isWalking = false; world.position = [0,0,targetZ]
+    }
+
+    /// Background shoppers keep to the boxes listed in StorePath.shoppers.
+    /// Order matches buildNPCs(): 0 beverages walker, 1 household browser,
+    /// 2 walking near the checkout, 3 at-checkout lean, 4 produce
+    /// trolley-pusher, 5 staff restocking. Walkers step aside from the replica.
+    private func animateShoppers() {
+        let reactionRadius: Float = 2.5
+        let replicaSpot = FloorPoint(replica.position.x, replica.position.z)
+        for (index,shopper) in shoppers.enumerated() where StorePath.shoppers.indices.contains(index) {
+            let spot = StorePath.shoppers[index].spot
+            var xOffset: Float = 0
+            switch index {
+            case 0:
+                let sway = sin(clockTime*Float(2)*Float.pi/Float(4))
+                shopper.position.z = spot.y + sway*Float(2)
+                shopper.orientation = simd_quatf(angle:sway*Float(6)*Float.pi/Float(180),axis:[0,1,0])
+            case 1:
+                xOffset = sin(clockTime*Float(2)*Float.pi/Float(2.5))*Float(0.02)
+            case 2:
+                shopper.position.z = spot.y + sin(clockTime * 0.25) * 2
+            case 3:
+                shopper.position.y = sin(clockTime*Float(2)*Float.pi/Float(3))*Float(0.03)
+            case 4:
+                shopper.position.z = spot.y + sin(clockTime * 0.35) * 1.0
+            case 5:
+                let bend = max(Float(0),sin(clockTime*Float(2)*Float.pi/Float(2.2)))
+                shopper.orientation = simd_quatf(angle:bend*Float(0.35),axis:[1,0,0])
+            default: break
+            }
+            let distance = simd_distance(FloorPoint(shopper.position.x, shopper.position.z), replicaSpot)
+            let proximity = max(Float(0), Float(1) - distance/reactionRadius)
+            if [0,2,4].contains(index) {
+                for (name, sign): (String, Float) in [("WalkingArmLeft",1),("WalkingArmRight",-1),("WalkingLegLeft",-1),("WalkingLegRight",1)] {
+                    shopper.findEntity(named:name)?.orientation = simd_quatf(angle:sin(clockTime*3.5)*0.18*sign*(1-proximity),axis:[1,0,0])
+                }
+                let sidestep = proximity * Float(0.35) * (spot.x < 0 ? Float(-1) : Float(1))
+                shopper.position.x = spot.x + sidestep
+            } else if index == 5 {
+                // Staff pauses restocking rather than sidestepping.
+                if proximity > Float(0.3) { shopper.orientation = simd_quatf(angle:0,axis:[1,0,0]) }
+            } else {
+                shopper.position.x = spot.x + xOffset
+            }
         }
     }
 
-    private func reachAndPlace(step: Int) async throws {
-        rightHand.move(to:Transform(scale:rightHand.scale,rotation:rightHand.orientation,translation:reachPosition),relativeTo:bodyRig,duration:0.8,timingFunction:.easeInOut)
-        for finger in fingers {
-            let rotation = simd_quatf(angle:Float(-0.6),axis:[1,0,0])
-            finger.move(to:Transform(rotation:rotation,translation:finger.position),relativeTo:rightHand,duration:0.5,timingFunction:.easeInOut)
+    /// The replica reaches to the shelf; the chosen items move into its trolley.
+    private func replicaPick(step: Int) async throws {
+        for frame in 0...15 {
+            rightArmReach = Float(frame)/15
+            try await Task.sleep(for:.milliseconds(33))
         }
-        try await Task.sleep(for:.milliseconds(800))
-        let rotation = simd_quatf(angle:Float(-0.9),axis:[1,0,0])
-        for finger in fingers {
-            finger.move(to:Transform(rotation:rotation,translation:finger.position),relativeTo:rightHand,duration:0.3,timingFunction:.easeInOut)
-        }
-        try await Task.sleep(for:.milliseconds(300))
+        try await Task.sleep(for:.milliseconds(250))
         guard steps.indices.contains(step) else { return }
         let selected = steps[step].choices.compactMap { choice -> (GroceryChoice, ModelEntity)? in
             guard let product = products[choice.entityName] else { return nil }
             return (choice, product)
         }
-        guard !selected.isEmpty else { return }
-        rightHand.move(to:Transform(scale:rightHand.scale,rotation:rightHand.orientation,translation:rightRest),relativeTo:bodyRig,duration:0.6,timingFunction:.easeInOut)
         var productsForBasket: [Entity] = []
         for (index, pair) in selected.enumerated() {
             let (choice, source) = pair
@@ -1881,21 +2366,21 @@ struct ImmersiveExperienceView: View {
             grabbed.setPosition(source.position(relativeTo:world),relativeTo:world)
             let slot = basket.children.count + index
             let x = Float(slot % 3 - 1)*Float(0.12)
-            let z = Float(slot / 3)*Float(0.1)-Float(0.05)
-            let target = basket.convert(position:[x,0,z],to:world)
-            grabbed.move(to:Transform(scale:SIMD3<Float>(repeating:0.65),translation:target),relativeTo:world,duration:0.55+Double(index)*0.10,timingFunction:.easeInOut)
+            let z = Float(slot / 3 % 3)*Float(0.1)-Float(0.1)
+            let target = basket.convert(position:[x,0.03,z],to:world)
+            grabbed.move(to:Transform(scale:SIMD3<Float>(repeating:0.6),translation:target),relativeTo:world,duration:0.7+Double(index)*0.12,timingFunction:.easeInOut)
             productsForBasket.append(grabbed)
         }
         // Keep each clone in world space until its visible move has finished.
         // Parenting it sooner cancels the animation before it reaches the basket.
-        try await Task.sleep(for:.milliseconds(900))
+        try await Task.sleep(for:.milliseconds(950))
         try Task.checkCancellation()
         for grabbed in productsForBasket {
             grabbed.setParent(basket,preservingWorldTransform:true)
         }
-        updateItemCounterDisplay()
-        for finger in fingers {
-            finger.move(to:Transform(translation:finger.position),relativeTo:rightHand,duration:0.25,timingFunction:.easeInOut)
+        for frame in 0...12 {
+            rightArmReach = 1 - Float(frame)/12
+            try await Task.sleep(for:.milliseconds(33))
         }
     }
 
@@ -1959,8 +2444,7 @@ struct ImmersiveExperienceView: View {
     private func stop() {
         timer?.invalidate(); timer = nil
         actionTask?.cancel(); generationTask?.cancel()
-        isWalking = false; world.stopAllAnimations(recursive:true)
-        rightHand.stopAllAnimations(recursive:true); trolley.stopAllAnimations(recursive:true)
+        world.stopAllAnimations(recursive:true)
         tracking.stop()
     }
 
@@ -2059,10 +2543,10 @@ struct ScenarioStep {
             GroceryChoice(label:"Crisps", exampleBrand:"Everyday Range", attribute:"classic", priceLevel:"$ low", entityName:"Product_Snacks_0_3")
         ], isCheckout: false),
         GroceryStopTemplate(title: "Drinks", candidates: [
-            GroceryChoice(label:"Water", exampleBrand:"Spring Select", attribute:"value pack", priceLevel:"$ low", entityName:"Product_Beverages_0_0"),
-            GroceryChoice(label:"Juice", exampleBrand:"Orchard Select", attribute:"organic", priceLevel:"$$ mid", entityName:"Product_Beverages_0_1"),
-            GroceryChoice(label:"Cola", exampleBrand:"Classic Cola", attribute:"classic", priceLevel:"$ low", entityName:"Product_Beverages_0_2"),
-            GroceryChoice(label:"Tea", exampleBrand:"Daily Brew", attribute:"fair-trade", priceLevel:"$$ mid", entityName:"Product_Beverages_0_3")
+            GroceryChoice(label:"Water", exampleBrand:"Spring Select", attribute:"value pack", priceLevel:"$ low", entityName:"Product_BeveragesR_0_0"),
+            GroceryChoice(label:"Juice", exampleBrand:"Orchard Select", attribute:"organic", priceLevel:"$$ mid", entityName:"Product_BeveragesR_0_1"),
+            GroceryChoice(label:"Cola", exampleBrand:"Classic Cola", attribute:"classic", priceLevel:"$ low", entityName:"Product_BeveragesR_0_2"),
+            GroceryChoice(label:"Tea", exampleBrand:"Daily Brew", attribute:"fair-trade", priceLevel:"$$ mid", entityName:"Product_BeveragesR_0_3")
         ], isCheckout: false),
         GroceryStopTemplate(title: "At the Checkout", candidates: [], isCheckout: true)
     ]
@@ -2086,25 +2570,26 @@ struct ScenarioStep {
             guard !Task.isCancelled else { return [] }
             if template.isCheckout {
                 let summary = basketSummary(from: result)
+                // The checkout recaps every profile signal the trip relied on.
+                var combined: [String] = []
+                for phrase in result.flatMap(\.evidence) where !combined.contains(phrase) { combined.append(phrase) }
+                let tags = Array(combined.prefix(checkoutEvidenceLimit))
                 var reasoning = "This basket summarises simulated selections. The algorithm can use only the available purchasing and economic profile sections, so it cannot verify purchases or infer personal finances."
                 if !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                    case .available = SystemLanguageModel.default.availability {
                     do {
                         let session = LanguageModelSession(instructions: instructions)
                         let response = try await session.respond(
-                            to: "Checkout basket: \(summary). In one paragraph of at most \(checkoutSentenceLimit) short sentences (\(checkoutWordLimit) words maximum), tell the participant what this grocery basket suggests about their shopping. Profile evidence:\n\(evidence)",
+                            to: "Checkout basket: \(summary). In one paragraph of at most \(checkoutSentenceLimit) short sentences (\(checkoutWordLimit) words maximum), tell the participant what this grocery basket suggests about their shopping. Mention only these profile signals: \(quoted(tags)). Do not use any other profile label. Profile evidence:\n\(evidence)",
                             generating: ScenarioNarration.self
                         )
                         let generated = tidied(response.content.reasoning, maxSentences: checkoutSentenceLimit, maxWords: checkoutWordLimit)
-                        if !generated.isEmpty { reasoning = generated }
+                        if isAcceptable(generated, items: [], tags: tags) { reasoning = generated }
                     } catch {
                         print("[Scenario] Checkout reasoning fallback: \(error)")
                     }
                 }
-                // The checkout recaps every profile signal the trip relied on.
-                var combined: [String] = []
-                for phrase in result.flatMap(\.evidence) where !combined.contains(phrase) { combined.append(phrase) }
-                result.append(ScenarioStep(title:template.title,choices:[],reasoning:reasoning,evidence:Array(combined.prefix(checkoutEvidenceLimit)),isCheckout:true,checkoutSummary:summary))
+                result.append(ScenarioStep(title:template.title,choices:[],reasoning:reasoning,evidence:tags,isCheckout:true,checkoutSummary:summary))
                 continue
             }
 
@@ -2119,16 +2604,24 @@ struct ScenarioStep {
             if !evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                case .available = SystemLanguageModel.default.availability {
                 do {
+                    // 1. Choose the items and the profile phrases behind them.
                     let session = LanguageModelSession(instructions: instructions)
                     let response = try await session.respond(
-                        to: "Stop: \(template.title). Candidate options: \(suppliedCandidates). Return exactly two distinct zero-based candidate indexes and explain, in at most \(stopSentenceLimit) short sentences (\(stopWordLimit) words maximum), why those two options fit the profile evidence. Profile evidence:\n\(evidence)",
+                        to: "Stop: \(template.title). Candidate options: \(suppliedCandidates). Return exactly two distinct zero-based candidate indexes that best fit the profile evidence, and the profile phrases that support them. Profile evidence:\n\(evidence)",
                         generating: GroceryPrediction.self
                     )
                     if let selected = validatedChoices(response.content.selectedOptionIndexes, from: template.candidates) {
                         choices = selected
-                        let generated = tidied(response.content.reasoning, maxSentences: stopSentenceLimit, maxWords: stopWordLimit)
-                        if !generated.isEmpty { reasoning = generated }
                         cited = validatedEvidence(response.content.evidencePhrases, in: evidence)
+                        // 2. Explain only those items, using only those phrases.
+                        let names = choices.map(\.label)
+                        let details = choices.map { "\($0.label) (\($0.exampleBrand), \($0.attribute), \($0.priceLevel))" }.joined(separator: " and ")
+                        let explanation = try await LanguageModelSession(instructions: instructions).respond(
+                            to: "Your replica chose \(details) at the \(template.title) stop. In at most \(stopSentenceLimit) short sentences (\(stopWordLimit) words maximum), tell the participant why these two items fit their data. Name both items: \(names.joined(separator: " and ")). Mention only these profile signals: \(quoted(cited)). Do not mention any other item or profile label.",
+                            generating: GroceryExplanation.self
+                        )
+                        let generated = tidied(explanation.content.reasoning, maxSentences: stopSentenceLimit, maxWords: stopWordLimit)
+                        reasoning = isAcceptable(generated, items: names, tags: cited) ? generated : templateReason(items: names, tags: cited)
                         print("[Scenario] Prediction for \(template.title): \(choices.map(\.label).joined(separator: ", "))")
                     } else {
                         print("[Scenario] Invalid product prediction for \(template.title); using generic fallback")
@@ -2140,6 +2633,51 @@ struct ScenarioStep {
             result.append(ScenarioStep(title:template.title,choices:choices,reasoning:reasoning,evidence:cited,isCheckout:false,checkoutSummary:nil))
         }
         return result
+    }
+
+    /// Profile labels the persona prompts can produce (shopping habits,
+    /// shopping preferences and spending habits). An explanation may only use
+    /// the ones shown as data tags at that stop.
+    static let profileLabels = [
+        "Binge Shoppers", "Compulsive Buyers", "Early Adopter", "Impulsive Buyers", "Over Spenders",
+        "Research Purchasers", "Targeted Purchasers", "Trendsetter", "Window Shoppers",
+        "Added Value", "Brand New & Contemporary", "Classic & Traditional", "Discounts", "Eco Friendly & Green",
+        "Ethical & Fair Trade", "Luxury", "No Discounts", "Retro & Vintage", "Second Hand", "Bargains & Sales",
+        "Reliability & Safety", "Thrill Seeking",
+        "Living on a Budget", "High Spender", "Deal Seeker", "Discount Shopper", "Price Conscious",
+    ]
+
+    /// True when the text names every chosen item and uses no profile label
+    /// that is missing from the stop's data tags.
+    static func isAcceptable(_ text: String, items: [String], tags: [String]) -> Bool {
+        let lowered = text.lowercased()
+        guard !lowered.isEmpty else { return false }
+        for item in items {
+            let name = item.lowercased()
+            let singular = name.hasSuffix("s") ? String(name.dropLast()) : name
+            guard lowered.contains(name) || lowered.contains(singular) else { return false }
+        }
+        let allowed = tags.map { $0.lowercased() }
+        for label in profileLabels {
+            let key = label.lowercased()
+            let stem = key.hasSuffix("s") ? String(key.dropLast()) : key
+            guard lowered.contains(stem) else { continue }
+            if !allowed.contains(where: { $0.contains(stem) || stem.contains($0) }) { return false }
+        }
+        return true
+    }
+
+    /// Plain explanation used when the model's text fails isAcceptable.
+    static func templateReason(items: [String], tags: [String]) -> String {
+        let names = items.map { $0.lowercased() }.joined(separator: " and ")
+        guard !tags.isEmpty else {
+            return "Your replica chose \(names) as everyday staples. Your data had no specific grocery signal for this stop."
+        }
+        return "Your replica chose \(names) because your data mentions \(quoted(tags))."
+    }
+
+    private static func quoted(_ tags: [String]) -> String {
+        tags.isEmpty ? "none" : tags.map { "\"\($0)\"" }.joined(separator: ", ")
     }
 
     private static func validatedChoices(_ indexes: [Int], from candidates: [GroceryChoice]) -> [GroceryChoice]? {
@@ -2192,7 +2730,8 @@ struct ScenarioStep {
             kept.append(sentence)
             words += count
         }
-        return kept.joined(separator: " ")
+        let joined = kept.joined(separator: " ")
+        return joined.prefix(1).uppercased() + joined.dropFirst()
     }
 
     private static func basketSummary(from steps: [ScenarioStep]) -> String {
@@ -2200,6 +2739,13 @@ struct ScenarioStep {
             "\(step.title): \(step.choices.map { $0.label.lowercased() }.joined(separator: ", "))"
         }.joined(separator: "\n")
     }
+}
+
+/// The explanation for one stop, written after the items are chosen.
+@Generable
+struct GroceryExplanation {
+    @Guide(description: "At most two short, plain-English sentences (40 words maximum), addressed to the participant as 'you', naming both chosen items and explaining why they fit the listed profile signals.")
+    var reasoning: String
 }
 
 @Generable
@@ -2213,9 +2759,6 @@ struct ScenarioNarration {
 struct GroceryPrediction {
     @Guide(description: "Exactly two distinct zero-based indexes from the candidate options.", .count(2), .element(.range(0...3)))
     var selectedOptionIndexes: [Int]
-
-    @Guide(description: "At most two short, plain-English sentences (40 words maximum), addressed to the participant as 'you', explaining why these simulated grocery selections fit the supplied profile evidence.")
-    var reasoning: String
 
     @Guide(description: "One to three short phrases copied word-for-word from the profile evidence about food, groceries, shopping habits, shopping preferences or economic category that the selection relies on.", .maximumCount(3))
     var evidencePhrases: [String]

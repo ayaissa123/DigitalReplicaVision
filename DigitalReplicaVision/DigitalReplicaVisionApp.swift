@@ -37,6 +37,22 @@ private struct ScenarioPreviewLauncher: ViewModifier {
         content.task {
             guard !launched else { return }
             let arguments = ProcessInfo.processInfo.arguments
+            // `--preview-profile "<category>"` shows raw model-style output (as
+            // seen on device) through the Profile tab's clean-up.
+            if let index = arguments.firstIndex(of:"--preview-profile"), index+1 < arguments.count {
+                launched = true
+                let medical = "• **1. Physical Conditons**\n• Lunges: Techniques, Benefits, and More - Verywell Fit\n• Quality Inn Lebanon Pool: Pictures & Reviews - Tripadvisor\n• Lower back pain\n• Iron deficiency - Healthdirect\n• 2. Mental Conditions**\n• PESTLE Analysis Example | 6 Real-World Companies + Free Guide\n• Stress and anxiety"
+                let home = "• Unit 16 Level 3/15 Bidjigal Rd, Arncliffe NSW 2205"
+                let location = "Location Categories:\n" + ProfileOutput.locationHeadings.enumerated().map { "**\($0.offset + 1). \($0.element)**\n\(home)" }.joined(separator: "\n") + "\n• Westfield Hurstville"
+                appState.persona = PersonaProfile(categories: [
+                    ProfileCategory(title: "Medical Conditions", content: medical),
+                    ProfileCategory(title: "Location Categories", content: location),
+                ])
+                appState.hasGeneratedProfile = true
+                appState.activeTab = .profile
+                appState.selectedProfileCategory = appState.persona?.categories.first { $0.title == arguments[index+1] }
+                return
+            }
             guard let index = arguments.firstIndex(of:"--preview-scenario"), index+1 < arguments.count else { return }
             guard arguments[index+1] == "grocery" else { return }
             launched = true

@@ -143,7 +143,7 @@ struct ProfileView: View {
                         .fill(green)
                         .frame(height: 1)
 
-                    Text(.init(ProfileOutput.display(category.content)))
+                    Text(.init(ProfileOutput.display(category.content, category: category.title)))
                         .font(.body)
                         .lineSpacing(8)
                         .foregroundStyle(bodyGrey)
