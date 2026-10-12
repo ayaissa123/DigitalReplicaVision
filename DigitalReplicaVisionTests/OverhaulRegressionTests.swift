@@ -70,4 +70,23 @@ struct OverhaulRegressionTests {
         let kept = ScenarioStep.validatedEvidence(["\"Ethical & Fair Trade\"", "Organic food lover", "discounts", "Discounts"], in: evidence)
         #expect(kept == ["Ethical & Fair Trade", "discounts"])
     }
+
+    @Test func groceryTextIsTidiedAtSentenceBoundaries() {
+        let raw = "**You** prefer value. # You like fair-trade goods.\n- You buy staples weekly. You also shop on special."
+        #expect(ScenarioStep.tidied(raw, maxSentences: 2, maxWords: 40) == "You prefer value. You like fair-trade goods.")
+        // The word limit drops whole trailing sentences, never part of one.
+        #expect(ScenarioStep.tidied("One two three four. Five six seven eight.", maxSentences: 3, maxWords: 6) == "One two three four.")
+        #expect(ScenarioStep.tidied("   ", maxSentences: 2, maxWords: 40).isEmpty)
+    }
+
+    @Test func groceryPanelUsesStepWordingAndPlainItemLines() async {
+        let steps = await ScenarioStep.generate(profile:PersonaProfile(categories:[]))
+        let first = GroceryPanelContent(step: steps[0], stepIndex: 0, stepCount: steps.count)
+        #expect(first.itemsHeading == "ITEMS CHOSEN" && first.reasonHeading == "WHY THESE ITEMS")
+        #expect(first.items.count == 2 && first.items.allSatisfy { !$0.hasPrefix("•") })
+        let checkout = GroceryPanelContent(step: steps[4], stepIndex: 4, stepCount: steps.count)
+        #expect(checkout.stepNumber == 5 && checkout.stepCount == 5)
+        #expect(checkout.reasonHeading == "WHAT THIS BASKET SUGGESTS")
+        #expect(checkout.items.first?.hasPrefix("Fresh Produce:") == true)
+    }
 }

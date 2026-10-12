@@ -8,16 +8,14 @@
 //  (entrance -> produce -> pantry -> dairy -> drinks -> checkout)
 //  explored with guided movement; the replica selects at each stop. Apple
 //  Intelligence (FoundationModels) selects shelf products and generates the
-//  five explanations on-device; each appears as a small floating speech
-//  bubble near the selected products, instead of a large blocking panel.
+//  five explanations on-device; each appears on one SwiftUI panel straight
+//  ahead of the seated participant, with END/NEXT directly beneath it.
 //
 //  Deliberate departures from a literal transcription of the design spec,
 //  kept consistent with conventions this file already established:
-//   - World space has Y=0 at the floor, ~1.6m eye height. Any head-relative
-//     offset (e.g. hands, HUD) is translated by +1.6m before use, the same
-//     convention the previous hand positions already relied on.
-//   - Speech bubbles face the participant via RealityKit's BillboardComponent
-//     rather than manually recomputing rotation each tick.
+//   - World space has Y=0 at the floor. Body-relative props are modelled for a
+//     1.6m eye height and scaled to the measured one (see SeatedLayout).
+//   - The panel is turned to face the eye once per stop, not every frame.
 //   - Decorative/non-interactive items (produce piles, filler shelf products,
 //     ceiling tiles) are batched into shared meshes via StoreMesh — the same
 //     technique already used for the floor/ceiling/shelf frames — to keep the
@@ -32,12 +30,11 @@
 //     from the existing tick() timer rather than RealityKit's
 //     AnimationResource API — same reasoning as the billboard/update-closure
 //     choices above: fewer new API surfaces, reusing what already works.
-//   - Stage 3 added SceneAudio: a self-contained AVAudioEngine wrapper
-//     (footsteps, grab/place, checkout beeps, ambience, a distance-attenuated
-//     fridge hum via AVAudioEnvironmentNode, trolley-wheel squeak while
-//     walking) synthesised in-memory from sine tones and filtered noise —
-//     there are no bundled audio files in this project. Every engine call is
-//     guarded so a failure degrades to silence, never a crash.
+//   - The experience is silent by design: no ambience, music, footsteps,
+//     effects or speech (removed for the seated study, October 2026).
+//   - Participants are seated. The store is turned to face the measured head
+//     direction once, and the body-relative props (trolley, hands, intro card)
+//     are scaled to the measured eye height; see SeatedLayout.
 //
 
 import SwiftUI
@@ -45,7 +42,66 @@ import RealityKit
 import FoundationModels
 import RealityKitContent
 import UIKit
-import AVFoundation
+import ARKit
+
+// MARK: - Seated layout (adjust during pilot testing)
+
+/// Every number that controls where things sit for a seated participant.
+/// Distances and heights are metres, angles degrees, sizes SwiftUI points.
+enum SeatedLayout {
+    /// Eye height used when head tracking is unavailable (e.g. the simulator).
+    static let fallbackEyeHeight: Float = 1.2
+    /// Measured eye heights outside this range are treated as tracking errors and clamped.
+    static let eyeHeightRange: ClosedRange<Float> = 0.9...1.9
+    /// How long to wait for the first head pose before using the fallback.
+    static let headTrackingTimeout: Duration = .seconds(3)
+    /// Shorter wait when re-checking the head position on arrival at each stop.
+    static let restopTrackingTimeout: Duration = .seconds(1)
+    /// Re-place the panel at a stop only if the head has moved further than this.
+    static let replaceThreshold: Float = 0.10
+    /// The trolley, hands and intro card were modelled for this standing eye
+    /// height; they are scaled by measuredEyeHeight / authoredEyeHeight so they
+    /// keep the same viewing angles while their wheels stay on the floor.
+    static let authoredEyeHeight: Float = 1.6
+
+    /// Straight-line distance from the eyes to the END/NEXT buttons.
+    static let overlayDistance: Float = 1.35
+    /// The buttons sit this far below the straight-ahead line; the panel stacks
+    /// directly above them, so a step panel's centre lands ~8° below eye level.
+    static let controlsDropDegrees: Float = 23
+    /// visionOS renders attachments at roughly this many points per metre.
+    static let pointsPerMetre: Float = 1360
+
+    static let panelWidth: CGFloat = 940
+    /// The tallest (checkout) panel fits in this area; shorter panels sit at its
+    /// bottom so the buttons never move. Taller content scrolls inside the panel.
+    static let panelAreaHeight: CGFloat = 900
+    static let panelToButtonsGap: CGFloat = 110        // ≈ 0.08 m
+    static let panelPadding: CGFloat = 40
+    static let sectionSpacing: CGFloat = 26
+    static let panelCornerRadius: CGFloat = 28
+    static let panelBorderWidth: CGFloat = 8
+
+    static let titleSize: CGFloat = 42
+    static let stepLabelSize: CGFloat = 21
+    static let headingSize: CGFloat = 21
+    static let bodySize: CGFloat = 26
+    static let tagSize: CGFloat = 22
+    static let footerSize: CGFloat = 19
+    static let bodyLineSpacing: CGFloat = 6
+
+    static let buttonWidth: CGFloat = 300
+    static let buttonHeight: CGFloat = 86
+    static let buttonLabelSize: CGFloat = 30
+    static let buttonSpacing: CGFloat = 48
+    static let controlsPadding: CGFloat = 16
+
+    /// Guided travel speed between stops (metres per second).
+    static let walkSpeed: Float = 1.2
+
+    static var controlsHeight: CGFloat { buttonHeight + controlsPadding * 2 }
+    static var overlayHeight: CGFloat { panelAreaHeight + panelToButtonsGap + controlsHeight }
+}
 
 // MARK: - Scenario menu (2D window)
 
@@ -145,8 +201,157 @@ struct ScenarioCard: View {
     }
 }
 
-/// The primary scenario controls are SwiftUI attachments so their Buttons
-/// receive pinch events directly instead of relying on a 3D entity hit-test.
+// MARK: - Prediction panel and controls (SwiftUI attachment)
+
+/// Everything one stop's panel shows; the same view renders all five stops.
+struct GroceryPanelContent: Equatable {
+    let title: String
+    let stepNumber: Int
+    let stepCount: Int
+    let isCheckout: Bool
+    let items: [String]
+    let reasoning: String
+    let evidence: [String]
+
+    init(step: ScenarioStep, stepIndex: Int, stepCount: Int) {
+        title = step.title
+        stepNumber = stepIndex + 1
+        self.stepCount = stepCount
+        isCheckout = step.isCheckout
+        items = step.itemLines
+        reasoning = step.reasoning
+        evidence = step.evidence
+    }
+
+    var itemsHeading: String { isCheckout ? "YOUR REPLICA'S BASKET" : "ITEMS CHOSEN" }
+    var reasonHeading: String { isCheckout ? "WHAT THIS BASKET SUGGESTS" : "WHY THESE ITEMS" }
+}
+
+private enum PanelStyle {
+    static let green = Color(red: 0.0, green: 0.510, blue: 0.282)
+    static let red = Color(red: 0.75, green: 0.15, blue: 0.15)
+    static let ink = Color(red: 0.07, green: 0.07, blue: 0.09)
+    static let paper = Color(red: 0.992, green: 0.992, blue: 0.985)
+    static let footer = "Simulated prediction from your uploaded data — not a record of real purchases."
+    static let noEvidence = "No specific item in your profile matched, so this is a general prediction."
+}
+
+private struct GroceryPredictionPanel: View {
+    let content: GroceryPanelContent
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            sections
+            ScrollView { sections }.scrollIndicators(.visible)
+        }
+        // No maxHeight frame: it would stretch the panel to fill the area. The
+        // area itself caps the height, and ViewThatFits falls back to scrolling.
+        .frame(width: SeatedLayout.panelWidth)
+        .background(PanelStyle.paper, in: RoundedRectangle(cornerRadius: SeatedLayout.panelCornerRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SeatedLayout.panelCornerRadius)
+                .strokeBorder(PanelStyle.green, lineWidth: SeatedLayout.panelBorderWidth)
+        }
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: SeatedLayout.sectionSpacing) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(content.title)
+                    .font(.system(size: SeatedLayout.titleSize, weight: .bold))
+                    .foregroundStyle(PanelStyle.green)
+                Spacer(minLength: 24)
+                Text("STEP \(content.stepNumber) OF \(content.stepCount)")
+                    .font(.system(size: SeatedLayout.stepLabelSize, weight: .semibold))
+                    .tracking(1)
+                    .foregroundStyle(PanelStyle.green)
+            }
+            section(content.itemsHeading) {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(content.items, id: \.self) { item in
+                        HStack(alignment: .center, spacing: 14) {
+                            Circle().fill(PanelStyle.green).frame(width: 10, height: 10)
+                            bodyText(item)
+                        }
+                    }
+                }
+            }
+            section(content.reasonHeading) { bodyText(content.reasoning) }
+            section("BASED ON YOUR DATA") {
+                if content.evidence.isEmpty {
+                    bodyText(PanelStyle.noEvidence)
+                } else {
+                    TagFlowLayout(spacing: 12) {
+                        ForEach(content.evidence, id: \.self) { tag in
+                            Text(tag)
+                                .font(.system(size: SeatedLayout.tagSize, weight: .semibold))
+                                .foregroundStyle(PanelStyle.green)
+                                .padding(.horizontal, 18).padding(.vertical, 8)
+                                .background(PanelStyle.green.opacity(0.12), in: Capsule())
+                                .overlay { Capsule().strokeBorder(PanelStyle.green.opacity(0.5), lineWidth: 1.5) }
+                        }
+                    }
+                }
+            }
+            Text(PanelStyle.footer)
+                .font(.system(size: SeatedLayout.footerSize))
+                .foregroundStyle(PanelStyle.ink.opacity(0.8))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(SeatedLayout.panelPadding)
+        .frame(width: SeatedLayout.panelWidth, alignment: .leading)
+    }
+
+    private func section<Content: View>(_ heading: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(heading)
+                .font(.system(size: SeatedLayout.headingSize, weight: .semibold))
+                .tracking(1)
+                .foregroundStyle(PanelStyle.ink)
+            content()
+        }
+    }
+
+    private func bodyText(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: SeatedLayout.bodySize))
+            .lineSpacing(SeatedLayout.bodyLineSpacing)
+            .foregroundStyle(PanelStyle.ink)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// Wraps the data tags onto as many rows as they need.
+private struct TagFlowLayout: Layout {
+    var spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+            if x > 0 && x + size.width > maxWidth { x = 0; y += rowHeight + spacing; rowHeight = 0 }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: proposal.width ?? widest, height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX && x + size.width > bounds.maxX { x = bounds.minX; y += rowHeight + spacing; rowHeight = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// END and NEXT/FINISH are real SwiftUI buttons inside the attachment, so the
+/// whole rounded button takes look-and-pinch, with the standard hover highlight.
 private struct GroceryScenarioControls: View {
     let nextTitle: String
     let nextEnabled: Bool
@@ -154,30 +359,99 @@ private struct GroceryScenarioControls: View {
     let onNext: () -> Void
 
     var body: some View {
-        HStack(spacing: 18) {
-            Button(action: onEnd) {
-                Text("END")
-                    .font(.system(size: 28, weight: .bold))
-                    .frame(width: 210, height: 62)
-                    .foregroundStyle(.white)
-                    .background(Color(red: 0.75, green: 0.15, blue: 0.15), in: RoundedRectangle(cornerRadius: 13))
-            }
-            .buttonStyle(.plain)
-
-            Button(action: onNext) {
-                Text(nextTitle)
-                    .font(.system(size: 28, weight: .bold))
-                    .frame(width: 250, height: 62)
-                    .foregroundStyle(.white)
-                    .background(Color(red: 0.0, green: 0.510, blue: 0.282), in: RoundedRectangle(cornerRadius: 13))
-            }
-            .buttonStyle(.plain)
-            .disabled(!nextEnabled)
-            .opacity(nextEnabled ? 1 : 0.55)
+        HStack(spacing: SeatedLayout.buttonSpacing) {
+            Button(action: onEnd) { label("END", color: PanelStyle.red) }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+            Button(action: onNext) { label(nextTitle, color: PanelStyle.green) }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .disabled(!nextEnabled)
+                .opacity(nextEnabled ? 1 : 0.55)
         }
-        .padding(12)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .padding(SeatedLayout.controlsPadding)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 24))
     }
+
+    private func label(_ text: String, color: Color) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 20)
+        return Text(text)
+            .font(.system(size: SeatedLayout.buttonLabelSize, weight: .bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .foregroundStyle(.white)
+            .frame(width: SeatedLayout.buttonWidth, height: SeatedLayout.buttonHeight)
+            .background(color, in: shape)
+            .contentShape(.hoverEffect, shape)
+            .contentShape(shape)
+    }
+}
+
+/// Panel above, buttons below, in one fixed-size attachment: the buttons stay
+/// in the same place at every stop and the panel always sits directly above them.
+private struct GroceryScenarioOverlay: View {
+    let panel: GroceryPanelContent?
+    let nextTitle: String
+    let nextEnabled: Bool
+    let onEnd: () -> Void
+    let onNext: () -> Void
+
+    var body: some View {
+        VStack(spacing: SeatedLayout.panelToButtonsGap) {
+            ZStack(alignment: .bottom) {
+                Color.clear
+                if let panel {
+                    GroceryPredictionPanel(content: panel).transition(.opacity)
+                }
+            }
+            .frame(width: SeatedLayout.panelWidth, height: SeatedLayout.panelAreaHeight)
+            GroceryScenarioControls(nextTitle: nextTitle, nextEnabled: nextEnabled, onEnd: onEnd, onNext: onNext)
+                .frame(height: SeatedLayout.controlsHeight)
+        }
+        .frame(width: SeatedLayout.panelWidth, height: SeatedLayout.overlayHeight)
+        .animation(.easeOut(duration: 0.3), value: panel)
+    }
+}
+
+/// Reads the participant's head pose once per placement; never per frame.
+@MainActor
+private final class SeatedViewerTracking {
+    private let session = ARKitSession()
+    private let worldTracking = WorldTrackingProvider()
+    private var started = false
+
+    func headTransform(timeout: Duration) async -> simd_float4x4? {
+        #if DEBUG
+        // Exercises the seated fallback in the simulator, which otherwise tracks a standing camera.
+        if ProcessInfo.processInfo.arguments.contains("--preview-no-head-tracking") { return nil }
+        #endif
+        guard WorldTrackingProvider.isSupported else { return nil }
+        if !started {
+            started = true
+            do { try await session.run([worldTracking]) }
+            catch { print("[Scenario] World tracking could not start: \(error)"); return nil }
+        }
+        // Right after start-up tracking can report a placeholder pose (e.g. at
+        // floor level), so only accept three consecutive plausible readings.
+        let clock = ContinuousClock()
+        let deadline = clock.now + timeout
+        var plausibleReadings = 0
+        while clock.now < deadline {
+            if worldTracking.state == .running,
+               let anchor = worldTracking.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()),
+               anchor.isTracked,
+               SeatedLayout.eyeHeightRange.contains(anchor.originFromAnchorTransform.columns.3.y) {
+                plausibleReadings += 1
+                if plausibleReadings >= 3 { return anchor.originFromAnchorTransform }
+            } else {
+                plausibleReadings = 0
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
+    }
+
+    func stop() { session.stop() }
 }
 
 // MARK: - Batched geometry
@@ -409,265 +683,6 @@ private enum ProceduralTexture {
     }
 }
 
-// MARK: - Audio (Stage 3)
-//
-// Everything here is programmatically synthesised (sine tones, filtered
-// noise bursts) rather than bundled audio files — there is no audio asset
-// pipeline in this project. AVAudioEngine is used directly rather than
-// RealityKit's file-backed spatial audio components, since those expect an
-// AudioFileResource and there's no straightforward in-memory-PCM path onto
-// them; an AVAudioEnvironmentNode gives the same distance-based spatial
-// falloff for the fridge hum using only in-memory buffers. Every engine call
-// is wrapped so a failure (no audio hardware, session conflicts) leaves the
-// rest of the experience running silently rather than crashing anything.
-@MainActor
-private final class SceneAudio {
-    private let engine = AVAudioEngine()
-    private let environment = AVAudioEnvironmentNode()
-    private let ambiencePlayer = AVAudioPlayerNode()
-    private let musicPlayer = AVAudioPlayerNode()
-    private let fridgePlayer = AVAudioPlayerNode()
-    private let trolleyPlayer = AVAudioPlayerNode()
-    private let effectPlayer = AVAudioPlayerNode()
-    private var isAvailable = false
-
-    private var footstepBuffer: AVAudioPCMBuffer?
-    private var grabBuffer: AVAudioPCMBuffer?
-    private var placeBuffer: AVAudioPCMBuffer?
-    private var beepBuffer: AVAudioPCMBuffer?
-    private var ambienceBuffer: AVAudioPCMBuffer?
-    private var musicBuffer: AVAudioPCMBuffer?
-    private var fridgeBuffer: AVAudioPCMBuffer?
-    private var trolleyBuffer: AVAudioPCMBuffer?
-
-    // Text-to-speech is entirely separate from the AVAudioEngine graph above
-    // (it manages its own audio session) — it works even if that engine
-    // failed to start, so nothing here gates it behind `isAvailable`.
-    private let speechSynthesizer = AVSpeechSynthesizer()
-    // Generic, unbranded PA lines — same care taken elsewhere in this app
-    // not to invent a specific store's identity.
-    private let paAnnouncements = [
-        "Attention shoppers: today's specials are on the end of aisle three.",
-        "Cleaning staff, please proceed to aisle five.",
-        "The store will begin closing in one hour.",
-        "Thank you for shopping with us today."
-    ]
-
-    // Dairy zone's local z (see buildDairy()) — the fridge hum's perceived
-    // distance is computed from how far the scene has walked past it.
-    private let dairyLocalZ: Float = -14.5
-
-    func start() {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate:44100, channels:1) else {
-            print("[Scenario] Audio unavailable: could not create format")
-            return
-        }
-        footstepBuffer = Self.noiseBurst(duration:0.08, format:format)
-        grabBuffer = Self.tone(frequency:800, duration:0.04, format:format, amplitude:0.5)
-        placeBuffer = Self.tone(frequency:80, duration:0.12, format:format, amplitude:0.6)
-        beepBuffer = Self.beepPair(format:format)
-        ambienceBuffer = Self.ambienceLoop(format:format, duration:4)
-        musicBuffer = Self.muzakLoop(format:format, duration:8)
-        fridgeBuffer = Self.hum(frequency:100, duration:3, format:format, amplitude:0.05)
-        trolleyBuffer = Self.noiseBurst(duration:0.05, format:format)
-
-        engine.attach(environment)
-        engine.attach(ambiencePlayer); engine.attach(musicPlayer); engine.attach(fridgePlayer); engine.attach(trolleyPlayer); engine.attach(effectPlayer)
-        engine.connect(environment, to:engine.mainMixerNode, format:format)
-        engine.connect(ambiencePlayer, to:environment, format:format)
-        engine.connect(musicPlayer, to:environment, format:format)
-        engine.connect(fridgePlayer, to:environment, format:format)
-        engine.connect(trolleyPlayer, to:environment, format:format)
-        engine.connect(effectPlayer, to:environment, format:format)
-        environment.listenerPosition = AVAudio3DPoint(x:0,y:0,z:0)
-        environment.reverbParameters.enable = false
-        environment.distanceAttenuationParameters.referenceDistance = 1
-        environment.distanceAttenuationParameters.maximumDistance = 20
-        environment.distanceAttenuationParameters.rolloffFactor = 1.2
-
-        do {
-            try engine.start()
-            isAvailable = true
-            print("[Scenario] Audio engine started")
-            effectPlayer.volume = 0.35
-            trolleyPlayer.volume = 0.3
-            if let ambienceBuffer {
-                ambiencePlayer.volume = 0.5
-                ambiencePlayer.scheduleBuffer(ambienceBuffer, at:nil, options:[.loops])
-                ambiencePlayer.play()
-            }
-            if let musicBuffer {
-                musicPlayer.volume = 0.06
-                musicPlayer.scheduleBuffer(musicBuffer, at:nil, options:[.loops])
-                musicPlayer.play()
-            }
-            if let fridgeBuffer {
-                fridgePlayer.volume = 0.6
-                fridgePlayer.position = AVAudio3DPoint(x:-1.7,y:0,z:dairyLocalZ)
-                fridgePlayer.scheduleBuffer(fridgeBuffer, at:nil, options:[.loops])
-                fridgePlayer.play()
-            }
-        } catch {
-            isAvailable = false
-            print("[Scenario] Audio unavailable: \(error)")
-        }
-    }
-
-    func updateFridgeDistance(sceneZ: Float) {
-        guard isAvailable else { return }
-        fridgePlayer.position = AVAudio3DPoint(x:-1.7,y:0,z:dairyLocalZ+sceneZ)
-    }
-
-    func setTrolleySqueaking(_ active: Bool) {
-        guard isAvailable else { return }
-        if active {
-            guard !trolleyPlayer.isPlaying, let trolleyBuffer else { return }
-            trolleyPlayer.scheduleBuffer(trolleyBuffer, at:nil, options:[.loops])
-            trolleyPlayer.play()
-        } else if trolleyPlayer.isPlaying {
-            trolleyPlayer.stop()
-        }
-    }
-
-    func playFootstep() { play(footstepBuffer) }
-    func playGrab() { play(grabBuffer) }
-    func playPlace() { play(placeBuffer) }
-    func playCheckoutBeep() { play(beepBuffer) }
-
-    private func play(_ buffer: AVAudioPCMBuffer?) {
-        guard isAvailable, let buffer else { return }
-        effectPlayer.scheduleBuffer(buffer, at:nil)
-        if !effectPlayer.isPlaying { effectPlayer.play() }
-    }
-
-    /// Speaks the replica's reasoning aloud, synced to when its speech
-    /// bubble appears — Section 7's actual point ("explains its reasoning
-    /// aloud"), not just background sound. AVSpeechSynthesizer queues
-    /// utterances rather than overlapping them, so this and an in-flight PA
-    /// announcement never talk over each other — the new line just waits.
-    func speakReasoning(_ text: String) {
-        let utterance = AVSpeechUtterance(string:text)
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.95
-        utterance.volume = 0.85
-        speechSynthesizer.speak(utterance)
-    }
-
-    /// Disabled after on-device feedback that the audio was "so annoying" —
-    /// a synthesized voice randomly cutting in between the actual reasoning
-    /// lines was the most likely culprit, so it's turned off rather than
-    /// just made quieter. Left in place (as a no-op) instead of deleted so
-    /// it's a one-line change to bring back if wanted later.
-    func maybeSpeakAnnouncement() {
-        // Intentionally does nothing — see comment above.
-    }
-
-    func stopSpeaking() {
-        speechSynthesizer.stopSpeaking(at:.immediate)
-    }
-
-    func stopAll() {
-        stopSpeaking()
-        guard isAvailable else { return }
-        ambiencePlayer.stop(); musicPlayer.stop(); fridgePlayer.stop(); trolleyPlayer.stop(); effectPlayer.stop()
-        engine.stop()
-        isAvailable = false
-        print("[Scenario] Audio engine stopped")
-    }
-
-    // MARK: - Synthesis (sine tones / filtered noise, no bundled files)
-
-    private static func makeBuffer(seconds: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let frameCount = AVAudioFrameCount(max(1, seconds*format.sampleRate))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat:format, frameCapacity:frameCount) else { return nil }
-        buffer.frameLength = frameCount
-        return buffer
-    }
-
-    private static func tone(frequency: Double, duration: Double, format: AVAudioFormat, amplitude: Float) -> AVAudioPCMBuffer? {
-        guard let buffer = makeBuffer(seconds:duration, format:format), let data = buffer.floatChannelData?[0] else { return nil }
-        let count = Int(buffer.frameLength)
-        for i in 0..<count {
-            let t = Double(i) / format.sampleRate
-            let fade = Double(min(i, count-1-i)) / Double(max(1, format.sampleRate*0.005))
-            let envelope = Float(min(1, max(0, fade)))
-            data[i] = Float(sin(2*Double.pi*frequency*t)) * amplitude * envelope
-        }
-        return buffer
-    }
-
-    private static func hum(frequency: Double, duration: Double, format: AVAudioFormat, amplitude: Float) -> AVAudioPCMBuffer? {
-        guard let buffer = makeBuffer(seconds:duration, format:format), let data = buffer.floatChannelData?[0] else { return nil }
-        let count = Int(buffer.frameLength)
-        for i in 0..<count {
-            let t = Double(i) / format.sampleRate
-            data[i] = Float(sin(2*Double.pi*frequency*t) + 0.4*sin(2*Double.pi*frequency*2*t)) * amplitude
-        }
-        return buffer
-    }
-
-    /// A short, gently low-pass-filtered noise burst — an inexpensive stand-in
-    /// for true pink noise (which needs a proper 1/f filter bank), close
-    /// enough for a subtle footstep/wheel-squeak at this volume.
-    private static func noiseBurst(duration: Double, format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        guard let buffer = makeBuffer(seconds:duration, format:format), let data = buffer.floatChannelData?[0] else { return nil }
-        let count = Int(buffer.frameLength)
-        var previous: Float = 0
-        for i in 0..<count {
-            let raw = Float.random(in:-1...1)
-            let filtered = previous*Float(0.7) + raw*Float(0.3)
-            previous = filtered
-            let envelope = Float(1) - Float(i)/Float(max(1,count-1))
-            data[i] = filtered * envelope * Float(0.35)
-        }
-        return buffer
-    }
-
-    private static func beepPair(format: AVAudioFormat) -> AVAudioPCMBuffer? {
-        let toneDuration = 0.1, gap = 0.15
-        guard let buffer = makeBuffer(seconds:toneDuration*2+gap, format:format), let data = buffer.floatChannelData?[0] else { return nil }
-        let count = Int(buffer.frameLength)
-        let toneFrames = Int(toneDuration*format.sampleRate)
-        let gapEnd = toneFrames + Int(gap*format.sampleRate)
-        for i in 0..<count {
-            let t = Double(i) / format.sampleRate
-            data[i] = (i < toneFrames || i >= gapEnd) ? Float(sin(2*Double.pi*1200*t)) * Float(0.4) : 0
-        }
-        return buffer
-    }
-
-    private static func ambienceLoop(format: AVAudioFormat, duration: Double) -> AVAudioPCMBuffer? {
-        guard let buffer = makeBuffer(seconds:duration, format:format), let data = buffer.floatChannelData?[0] else { return nil }
-        let count = Int(buffer.frameLength)
-        for i in 0..<count {
-            let t = Double(i) / format.sampleRate
-            let hvacHum = sin(2*Double.pi*100*t)*0.5 + sin(2*Double.pi*60*t)*0.3
-            let murmur = Double.random(in:-1...1) * 0.05
-            data[i] = Float(hvacHum*0.02 + murmur*0.02) // roughly -30dB overall
-        }
-        return buffer
-    }
-
-    /// A soft, slow pentatonic arpeggio at very low volume — not real music,
-    /// but a genuine attempt at "background muzak" using only synthesis
-    /// (there's no licensed/bundled music in this project, same constraint
-    /// as everywhere else audio or texture assets came up).
-    private static func muzakLoop(format: AVAudioFormat, duration: Double) -> AVAudioPCMBuffer? {
-        guard let buffer = makeBuffer(seconds:duration, format:format), let data = buffer.floatChannelData?[0] else { return nil }
-        let count = Int(buffer.frameLength)
-        let notes = [261.63, 293.66, 329.63, 392.00, 440.00] // C D E G A — a C major pentatonic
-        let noteDuration = duration / Double(notes.count)
-        for i in 0..<count {
-            let t = Double(i) / format.sampleRate
-            let noteIndex = min(notes.count-1, Int(t / noteDuration))
-            let freq = notes[noteIndex]
-            let localT = t.truncatingRemainder(dividingBy:noteDuration)
-            let envelope = sin(Double.pi * min(1, localT/noteDuration)) // smooth in/out per note
-            data[i] = Float(sin(2*Double.pi*freq*t) * envelope * 0.06)
-        }
-        return buffer
-    }
-}
-
 // MARK: - Full-store first-person supermarket
 
 @MainActor
@@ -707,7 +722,15 @@ struct ImmersiveExperienceView: View {
     @State private var shoppers: [Entity] = []
     @State private var doors: [Entity] = []
     @State private var titleCard = Entity()
-    @State private var bubble = Entity()
+    // Seated placement: `rig` turns the whole scene to the participant's facing
+    // direction; `bodyRig` holds the props modelled for a standing eye height
+    // (trolley, hands, intro card) and is scaled to the measured eye height.
+    @State private var rig = Entity()
+    @State private var bodyRig = Entity()
+    @State private var overlay: Entity?
+    @State private var tracking = SeatedViewerTracking()
+    @State private var viewerEye = SIMD3<Float>(0, SeatedLayout.fallbackEyeHeight, 0)
+    @State private var panelContent: GroceryPanelContent?
     // Deliberately head-anchored, unlike everything else in this view: a
     // comfort vignette only works if it stays centred in your actual vision
     // as you look around, which is the opposite of how the hands/trolley/HUD
@@ -730,8 +753,6 @@ struct ImmersiveExperienceView: View {
     @State private var targetZ: Float = -2
     @State private var travelDuration: Float = 2
     @State private var clockTime: Float = 0
-    @State private var audio = SceneAudio()
-    @State private var lastFootstepTick: Float = -1
 
     @State private var state = ExperienceState.cutscene
     @State private var steps: [ScenarioStep] = []
@@ -742,14 +763,15 @@ struct ImmersiveExperienceView: View {
 
     private enum ExperienceState: Equatable { case cutscene, generating, walking, atShelf(Int), endScreen }
 
-    // This file's world space has Y=0 at the floor and a ~1.6m eye height
-    // (the previous panel sat at y:1.68). Any head-relative offset from the
-    // design spec is translated by that eye height before use here.
-    private let eyeHeight: Float = 1.6
+    // bodyRig coordinates: Y=0 at the floor and an authored eye height of
+    // SeatedLayout.authoredEyeHeight (1.6 m); bodyRig's scale maps that onto
+    // the participant's measured eye height.
+    private let authoredEye = SeatedLayout.authoredEyeHeight
+    private let trolleyRest = SIMD3<Float>(0, 0, -0.8)
     private let leftRest = SIMD3<Float>(-0.22, 1.6 - 0.44, -0.58)
     private let rightRest = SIMD3<Float>(0.22, 1.6 - 0.44, -0.58)
-    private let reachPosition = SIMD3<Float>(0.18, 1.6 - 0.18, -0.78)
-    private let bubbleFallback = SIMD3<Float>(0, 1.55, -1.4)
+    // Low and to the right, so the reaching hand never crosses the panel or buttons.
+    private let reachPosition = SIMD3<Float>(0.40, 1.6 - 0.42, -0.62)
 
     // Step -> how far (metres) the scene has moved forward from the entrance
     // by the time that step's zone is reached. Zone anchors sit at local
@@ -758,7 +780,6 @@ struct ImmersiveExperienceView: View {
     // household/beverages/personal care/health/checkout), only the 5 that
     // carry an AI step need an offset here — the other 4 are pass-through.
     private let stepOffsets: [Float] = [7, 15, 23, 31, 41.3]
-    private let walkSpeed: Float = 2.4
 
     private var nextControlTitle: String {
         guard !steps.isEmpty else { return "Preparing…" }
@@ -794,24 +815,27 @@ struct ImmersiveExperienceView: View {
                 leftHand = makeHand(left:true)
                 rightHand = makeHand(left:false)
                 leftHand.position = leftRest; rightHand.position = rightRest
-                bubble.name = "SpeechBubble"; bubble.components.set(BillboardComponent())
-                titleCard.name = "TitleCard"; titleCard.position = [0, eyeHeight + 0.1, -1.3]
+                titleCard.name = "TitleCard"; titleCard.position = [0, authoredEye - 0.1, -1.3]
                 buildVignette()
                 try buildEnvironmentFill()
                 content.add(environmentLight)
                 world.position = [0,0,sceneZ]
-                content.add(world); content.add(trolley)
-                content.add(leftHand); content.add(rightHand)
-                content.add(bubble); content.add(titleCard)
-                content.add(vignette)
-                if let controls = attachments.entity(for: "ExperienceControls") {
-                    controls.name = "ExperienceControls"
-                    controls.position = [0, 1.22, -1.55]
-                    // Attachments are already sized in metres from their SwiftUI
-                    // point size; scaling them down made the controls invisible.
-                    content.add(controls)
+                rig.name = "SeatedRig"; bodyRig.name = "BodyRig"
+                bodyRig.addChild(trolley); bodyRig.addChild(leftHand); bodyRig.addChild(rightHand)
+                bodyRig.addChild(titleCard)
+                rig.addChild(world); rig.addChild(bodyRig)
+                // Attachments are already sized in metres from their SwiftUI
+                // point size, so the overlay is never scaled.
+                if let controls = attachments.entity(for: "ExperienceOverlay") {
+                    controls.name = "ExperienceOverlay"
+                    rig.addChild(controls)
+                    overlay = controls
                 }
-                let count = [world,trolley,leftHand,rightHand,bubble].reduce(0) { $0 + entityCount($1) }
+                // Hidden until it has been turned to face the seated participant.
+                rig.isEnabled = false
+                content.add(rig)
+                content.add(vignette)
+                let count = [world,bodyRig].reduce(0) { $0 + entityCount($1) }
                 print("[Scenario] Store entity count: \(count)")
                 // Raised from 900: 4 more shelf-based zones (~40 named
                 // products each) were added in the Section 4 store expansion.
@@ -821,8 +845,9 @@ struct ImmersiveExperienceView: View {
                 setupError = "The supermarket could not be loaded. Close the experience and try again."
             }
         } attachments: {
-            Attachment(id: "ExperienceControls") {
-                GroceryScenarioControls(
+            Attachment(id: "ExperienceOverlay") {
+                GroceryScenarioOverlay(
+                    panel: panelContent,
                     nextTitle: nextControlTitle,
                     nextEnabled: nextControlIsEnabled,
                     onEnd: endControlTapped,
@@ -839,7 +864,9 @@ struct ImmersiveExperienceView: View {
         .task(id:sceneReady) {
             guard sceneReady else { return }
             revision = appState.dataRevision
-            startTimer(); audio.start(); runCutscene()
+            await placeForSeatedViewer(initial: true)
+            rig.isEnabled = true
+            startTimer(); runCutscene()
         }
         .onChange(of: appState.dataRevision) { _, _ in close(completed:false) }
         .onDisappear { stop() }
@@ -1293,10 +1320,8 @@ struct ImmersiveExperienceView: View {
         world.addChild(try belts.entity("ConveyorBelts",materials:[Market.material(UIColor(white:0.25,alpha:1))]))
         for index in 0..<4 {
             let x = Float(-2.4) + Float(index)*Float(1.8)
-            var glass = Market.material(.white); glass.blending = .transparent(opacity:.init(floatLiteral:0.25))
-            let divider = ModelEntity(mesh:.generateBox(size:[0.015,0.4,0.5]), materials:[glass])
-            divider.position = [x+0.5,1.16,z]; world.addChild(divider)
-            world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x+0.65,1.02,z+0.15],.darkGray))
+            // Terminals at the lane's left end: the centre lane's sat behind the END/FINISH buttons.
+            world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x-0.65,1.02,z+0.15],.darkGray))
             let openSign = Entity(); openSign.position = [x,2.4,z]
             openSign.addChild(ModelEntity(mesh:.generateSphere(radius:0.06), materials:[Market.material(Market.green)]))
             let openText = Market.text("OPEN",width:0.18,height:0.05,size:0.032,color:.white,bold:true)
@@ -1404,7 +1429,7 @@ struct ImmersiveExperienceView: View {
         let atCheckout = makeNPC(position:[-1.6,0,-43],name:"Shopper_AtCheckout",outfit:outfits[3],skin:skins[2])
         world.addChild(atCheckout); shoppers.append(atCheckout)
 
-        let produceWalker = makeNPC(position:[-0.5,0,-6.5],name:"Shopper_Produce",outfit:outfits[4],skin:skins[0])
+        let produceWalker = makeNPC(position:[-1.3,0,-6.5],name:"Shopper_Produce",outfit:outfits[4],skin:skins[0])
         let trolley4 = makeMiniTrolley(); trolley4.position = [0,0,0.32]; produceWalker.addChild(trolley4)
         world.addChild(produceWalker); shoppers.append(produceWalker)
 
@@ -1415,7 +1440,7 @@ struct ImmersiveExperienceView: View {
     // MARK: - Trolley (unchanged mechanics, non-metallic frame per earlier fix)
 
     private func buildTrolley() throws {
-        trolley.name = "StationaryTrolley"; trolley.position = [0,0,-0.9]
+        trolley.name = "StationaryTrolley"; trolley.position = trolleyRest
         var wire = StoreMesh()
         let w: Float = 0.52, d: Float = 0.34, bottom: Float = 0.62, top: Float = 1
         for y in [bottom,top] {
@@ -1539,68 +1564,66 @@ struct ImmersiveExperienceView: View {
         }
     }
 
-    // MARK: - Choice explanation panel
+    // MARK: - Seated placement
 
-    /// Choice, reason and the participant's own data are shown together so the
-    /// replica's inference stays open to reflection (paper, RQ1-RQ3).
-    private func rebuildBubble(for scenarioStep: ScenarioStep, stepIndex: Int) {
-        bubble.stopAllAnimations()
-        bubble.scale = .one
-        bubble.children.removeAll()
-        let panel = Entity(); panel.name = "BubbleContent"
-        bubble.addChild(panel)
-        let itemsHeight: Float = scenarioStep.isCheckout ? 0.22 : 0.12
-        let panelHeight: Float = 0.74 + itemsHeight
-        let border = Market.box("BubbleBorder",[1.10,panelHeight,0.010],[0,0,-0.003],Market.green)
-        border.model?.materials = [UnlitMaterial(color:Market.green)]
-        panel.addChild(border)
-        let body = Market.box("BubbleBody",[1.06,panelHeight - 0.04,0.012],[0,0,0.003],.white)
-        var glass = UnlitMaterial(color:.white)
-        glass.blending = .transparent(opacity:.init(floatLiteral:0.94)); body.model?.materials = [glass]
-        panel.addChild(body)
-        let tail = ModelEntity(mesh:.generateBox(size:[0.06,0.06,0.01]),materials:[UnlitMaterial(color:.white)])
-        tail.position = [-0.42,-panelHeight / 2,-0.001]; tail.orientation = simd_quatf(angle:Float.pi/Float(4),axis:[0,0,1])
-        panel.addChild(tail)
-        let charcoal = UIColor(red:0.08,green:0.08,blue:0.10,alpha:1)
-        let left: Float = -0.48
-        var y = panelHeight / 2 - 0.05
-        func add(_ entity: Entity, x: Float = left) { entity.position = [x,y,0.02]; panel.addChild(entity) }
-
-        add(Market.text(scenarioStep.title,width:0.66,height:0.06,size:0.034,color:Market.green,bold:true))
-        add(Market.text("STOP \(stepIndex+1) OF \(steps.count)",width:0.24,height:0.04,size:0.022,color:Market.green,bold:true),x:0.25)
-        y -= 0.09
-        add(Market.text(scenarioStep.isCheckout ? "YOUR REPLICA'S BASKET" : "YOUR REPLICA CHOSE",width:0.50,height:0.035,size:0.022,color:charcoal,bold:true))
-        y -= 0.045
-        add(Market.text(scenarioStep.displayItems,width:0.92,height:itemsHeight,size:0.023,color:charcoal))
-        y -= itemsHeight + 0.02
-        add(Market.text(scenarioStep.isCheckout ? "WHAT THIS BASKET SUGGESTS" : "WHY IT CHOSE THESE FOR YOU",width:0.60,height:0.035,size:0.022,color:charcoal,bold:true))
-        y -= 0.045
-        add(Market.text(scenarioStep.reasoning,width:0.92,height:0.17,size:0.024,color:charcoal))
-        y -= 0.19
-        add(Market.text("BASED ON YOUR DATA",width:0.50,height:0.035,size:0.022,color:Market.green,bold:true))
-        y -= 0.045
-        add(Market.text(scenarioStep.displayEvidence,width:0.92,height:0.10,size:0.022,color:charcoal,italic:true))
-        y -= 0.12
-        add(Market.text("Simulated prediction from your uploaded data — not a record of real purchases.",width:0.92,height:0.03,size:0.017,color:.darkGray,italic:true))
-        panel.scale = .init(repeating:0.001)
-        panel.move(to:Transform(scale:.one),relativeTo:bubble,duration:0.35,timingFunction:.easeOut)
-    }
-
-    private func dismissBubble() {
-        guard let panel = bubble.findEntity(named:"BubbleContent") else { return }
-        panel.stopAllAnimations()
-        panel.move(to:Transform(scale:.init(repeating:0.001)),relativeTo:bubble,duration:0.25,timingFunction:.easeIn)
-    }
-
-    private func positionBubble(for scenarioStep: ScenarioStep) {
-        guard let product = scenarioStep.choices.compactMap({ products[$0.entityName] }).first else {
-            bubble.position = [0,1.78,-1.70]
-            return
+    /// Turns the store to the participant's facing direction (first call only)
+    /// and puts the panel and buttons straight ahead, just below eye level.
+    /// Called once at start and again on arrival at each stop; it never runs
+    /// per frame, so the panel stays still while being read.
+    private func placeForSeatedViewer(initial: Bool) async {
+        let head = await tracking.headTransform(timeout: initial ? SeatedLayout.headTrackingTimeout : SeatedLayout.restopTrackingTimeout)
+        // A missed reading at a later stop keeps the existing placement; only the
+        // first placement may fall back to the seated default.
+        if head == nil && !initial { return }
+        var eye = SIMD3<Float>(0, SeatedLayout.fallbackEyeHeight, 0)
+        var yaw: Float = 0
+        if let head {
+            eye = SIMD3<Float>(head.columns.3.x, head.columns.3.y, head.columns.3.z)
+            let forward = SIMD3<Float>(-head.columns.2.x, 0, -head.columns.2.z)
+            if simd_length(forward) > 0.01 { yaw = atan2(-forward.x, -forward.z) }
+        } else {
+            print("[Scenario] Head tracking unavailable — using seated fallback eye height \(SeatedLayout.fallbackEyeHeight) m")
         }
-        // Place the larger explanation panel opposite the selected shelf,
-        // at eye level and clear of the fixed trolley controls.
-        let productWorld = product.position(relativeTo:nil)
-        bubble.position = [productWorld.x < 0 ? 0.58 : -0.58,1.78,-1.70]
+        eye.y = min(max(eye.y, SeatedLayout.eyeHeightRange.lowerBound), SeatedLayout.eyeHeightRange.upperBound)
+        if initial {
+            rig.position = [eye.x, 0, eye.z]
+            rig.orientation = simd_quatf(angle: yaw, axis: [0,1,0])
+        }
+        let eyeInRig = rig.convert(position: eye, from: nil)
+        guard initial || simd_distance(eyeInRig, viewerEye) > SeatedLayout.replaceThreshold else { return }
+        viewerEye = eyeInRig
+        if head != nil {
+            print("[Scenario] Seated layout from head tracking: eye height \(eye.y) m")
+        }
+        bodyRig.position = [eyeInRig.x, 0, eyeInRig.z]
+        bodyRig.scale = SIMD3<Float>(repeating: eyeInRig.y / authoredEye)
+        positionOverlay()
+    }
+
+    private func positionOverlay() {
+        guard let overlay else { return }
+        let metresPerPoint = 1 / SeatedLayout.pointsPerMetre
+        let drop = SeatedLayout.controlsDropDegrees * Float.pi / 180
+        let controlsCentre = viewerEye + SeatedLayout.overlayDistance * SIMD3<Float>(0, -sin(drop), -cos(drop))
+        // The attachment's origin is its centre; the buttons sit at its bottom.
+        let lift = Float(SeatedLayout.overlayHeight - SeatedLayout.controlsHeight) / 2 * metresPerPoint
+        // Face the eye from roughly the panel's centre so the text is seen square-on.
+        let firstGuess = facing(from: controlsCentre)
+        let panelCentre = controlsCentre + firstGuess.act([0,1,0]) * lift * 1.6
+        let rotation = facing(from: panelCentre)
+        overlay.orientation = rotation
+        overlay.position = controlsCentre + rotation.act([0,1,0]) * lift
+        #if DEBUG
+        print("[Scenario] Overlay placed: eye \(viewerEye), overlay \(overlay.position), bounds \(overlay.visualBounds(relativeTo: overlay).extents)")
+        #endif
+    }
+
+    /// Yaw then pitch only (no roll), so the panel's +Z faces the eye and stays level.
+    private func facing(from position: SIMD3<Float>) -> simd_quatf {
+        let toEye = simd_normalize(viewerEye - position)
+        let yaw = simd_quatf(angle: atan2(toEye.x, toEye.z), axis: [0,1,0])
+        let pitch = simd_quatf(angle: -asin(toEye.y), axis: [1,0,0])
+        return yaw * pitch
     }
 
     // MARK: - Sequencing and lifecycle
@@ -1660,7 +1683,7 @@ struct ImmersiveExperienceView: View {
 
     private func endControlTapped() {
         print("[Scenario] END tapped")
-        close(completed:false)
+        close(completed:true)
     }
 
     private func nextControlTapped() {
@@ -1678,12 +1701,11 @@ struct ImmersiveExperienceView: View {
     }
 
     private func beginWalk(to targetOffset: Float) {
-        dismissBubble()
+        panelContent = nil
         startZ = sceneZ; targetZ = targetOffset
         let distance = abs(targetZ-startZ)
-        travelDuration = max(Float(0.8), distance / walkSpeed)
+        travelDuration = max(Float(0.8), distance / SeatedLayout.walkSpeed)
         transitionStart = Date.timeIntervalSinceReferenceDate; walkPhase = 0; isWalking = true
-        lastFootstepTick = -1
         state = .walking
         print("[Scenario] Guided movement to stop \(step + 1)")
     }
@@ -1703,17 +1725,15 @@ struct ImmersiveExperienceView: View {
                 pickupInProgress = true
                 defer { pickupInProgress = false }
                 setHighlight(step:next,on:true)
-                bubble.stopAllAnimations()
-                positionBubble(for:steps[next])
-                rebuildBubble(for:steps[next], stepIndex:next)
-                audio.speakReasoning(steps[next].reasoning)
+                await placeForSeatedViewer(initial: false)
+                try Task.checkCancellation()
+                panelContent = GroceryPanelContent(step: steps[next], stepIndex: next, stepCount: steps.count)
                 try await Task.sleep(for:.milliseconds(1000))
                 try Task.checkCancellation()
                 if !steps[next].isCheckout { try await reachAndPlace(step:next) }
                 else {
                     // Checkout: nothing new to grab — the grand-reveal glow
                     // across every product already placed is the moment.
-                    audio.playCheckoutBeep()
                     for tick in 0..<94 {
                         let progress = Float(tick)/Float(93)
                         setAllHighlightStrength(sin(progress*Float.pi))
@@ -1722,8 +1742,27 @@ struct ImmersiveExperienceView: View {
                     restoreHighlights()
                 }
             } catch { }
+            #if DEBUG
+            debugAutoAdvance(from: next)
+            #endif
         }
     }
+
+    #if DEBUG
+    /// The visionOS simulator cannot pinch attachment buttons, so these launch
+    /// arguments press them: `--preview-autoplay` taps NEXT/FINISH at every
+    /// stop; `--preview-end-at N` taps END on arrival at zero-based stop N.
+    private func debugAutoAdvance(from current: Int) {
+        let arguments = ProcessInfo.processInfo.arguments
+        let endAt = arguments.firstIndex(of: "--preview-end-at").flatMap { arguments.indices.contains($0+1) ? Int(arguments[$0+1]) : nil }
+        guard arguments.contains("--preview-autoplay") || endAt != nil else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard state == .atShelf(current) else { return }
+            if endAt == current { endControlTapped() } else { nextControlTapped() }
+        }
+    }
+    #endif
 
     private func startTimer() {
         timer?.invalidate()
@@ -1742,7 +1781,7 @@ struct ImmersiveExperienceView: View {
         // trolley-pusher, 5 staff restocking. Base positions here mirror
         // each NPC's spawn position in buildNPCs().
         let depthScale: Float = 1
-        let baseX: [Float] = [-1.2, 1.2, -0.7, -1.6, -0.5, 1.5]
+        let baseX: [Float] = [-1.2, 1.2, -0.7, -1.6, -1.3, 1.5]
         // Section 6: light reactive AI. NPCs are children of `world`, which
         // scrolls to simulate walking, so an NPC's position in the fixed
         // (cart/viewer) frame is its local position offset by how far the
@@ -1793,9 +1832,7 @@ struct ImmersiveExperienceView: View {
             guard let outline = world.findEntity(named:name) else { continue }
             outline.scale = SIMD3<Float>(repeating: Float(1.08)+Float(0.02)*sin(clockTime*Float(2)*Float.pi/Float(0.9)))
         }
-        audio.updateFridgeDistance(sceneZ:sceneZ)
         let moving = isWalking
-        audio.setTrolleySqueaking(moving)
         let vignetteTarget: Float = moving ? 0.35 : 0
         vignetteOpacity += (vignetteTarget-vignetteOpacity) * Float(0.08)
         updateVignetteOpacity(vignetteOpacity)
@@ -1803,37 +1840,18 @@ struct ImmersiveExperienceView: View {
         let elapsed = Float(Date.timeIntervalSinceReferenceDate-transitionStart)
         walkPhase = elapsed
         let t = min(Float(1),elapsed/max(travelDuration,Float(0.01)))
+        // Smooth start and stop; the horizon stays level for seated comfort
+        // (no head bob, sway or trolley roll).
         let eased = t*t*(Float(3)-Float(2)*t)
         sceneZ = startZ+(targetZ-startZ)*eased
-        let envelope = sin(t*Float.pi)
-        // Keep the automatic entrance bob small; manual travel has no artificial head bob.
-        let bob = sin(walkPhase*Float(2)*Float.pi*Float(1.8))*Float(0.012)*envelope
-        let sway = sin(walkPhase*Float(2)*Float.pi*Float(0.9))*Float(0.012)*envelope
-        // Widened from 0.28s after on-device feedback that the audio was
-        // "so annoying" — at the old interval a single ~6-9s walk fired
-        // 20-30 footstep clicks; this roughly halves that.
-        if walkPhase-lastFootstepTick >= Float(0.5) {
-            lastFootstepTick = walkPhase
-            audio.playFootstep()
-        }
-        world.position = SIMD3<Float>(-sway,-bob,sceneZ)
-        leftHand.position = leftRest+SIMD3<Float>(sway,bob*Float(0.4),0)
-        rightHand.position = rightRest+SIMD3<Float>(-sway,-bob*Float(0.4),0)
-        // Section 9: the cart itself never moved before — hands bobbed while
-        // it sat perfectly still, which read as disconnected from "pushing"
-        // it. Gentler amplitude than the hands (a loaded trolley doesn't
-        // bounce as freely), plus a small roll for a wheels-on-tile feel.
-        trolley.position = SIMD3<Float>(sway*Float(0.3),bob*Float(0.25),-0.9)
-        trolley.orientation = simd_quatf(angle:sway*Float(0.4),axis:[0,0,1])
+        world.position = SIMD3<Float>(0,0,sceneZ)
         if t >= 1 {
             isWalking = false; world.position = [0,0,targetZ]
-            leftHand.position = leftRest; rightHand.position = rightRest
-            trolley.position = [0,0,-0.9]; trolley.orientation = simd_quatf(angle:0,axis:[0,0,1])
         }
     }
 
     private func reachAndPlace(step: Int) async throws {
-        rightHand.move(to:Transform(scale:rightHand.scale,rotation:rightHand.orientation,translation:reachPosition),relativeTo:nil,duration:0.8,timingFunction:.easeInOut)
+        rightHand.move(to:Transform(scale:rightHand.scale,rotation:rightHand.orientation,translation:reachPosition),relativeTo:bodyRig,duration:0.8,timingFunction:.easeInOut)
         for finger in fingers {
             let rotation = simd_quatf(angle:Float(-0.6),axis:[1,0,0])
             finger.move(to:Transform(rotation:rotation,translation:finger.position),relativeTo:rightHand,duration:0.5,timingFunction:.easeInOut)
@@ -1850,8 +1868,7 @@ struct ImmersiveExperienceView: View {
             return (choice, product)
         }
         guard !selected.isEmpty else { return }
-        audio.playGrab()
-        rightHand.move(to:Transform(scale:rightHand.scale,rotation:rightHand.orientation,translation:rightRest),relativeTo:nil,duration:0.6,timingFunction:.easeInOut)
+        rightHand.move(to:Transform(scale:rightHand.scale,rotation:rightHand.orientation,translation:rightRest),relativeTo:bodyRig,duration:0.6,timingFunction:.easeInOut)
         var productsForBasket: [Entity] = []
         for (index, pair) in selected.enumerated() {
             let (choice, source) = pair
@@ -1876,7 +1893,6 @@ struct ImmersiveExperienceView: View {
         for grabbed in productsForBasket {
             grabbed.setParent(basket,preservingWorldTransform:true)
         }
-        audio.playPlace()
         updateItemCounterDisplay()
         for finger in fingers {
             finger.move(to:Transform(translation:finger.position),relativeTo:rightHand,duration:0.25,timingFunction:.easeInOut)
@@ -1945,7 +1961,7 @@ struct ImmersiveExperienceView: View {
         actionTask?.cancel(); generationTask?.cancel()
         isWalking = false; world.stopAllAnimations(recursive:true)
         rightHand.stopAllAnimations(recursive:true); trolley.stopAllAnimations(recursive:true)
-        audio.stopAll()
+        tracking.stop()
     }
 
     private func close(completed: Bool) {
@@ -2010,6 +2026,21 @@ struct ScenarioStep {
         return choices.map(\.displayLine).joined(separator: "\n")
     }
 
+    /// One line per item (or per stop at checkout), without list markers.
+    var itemLines: [String] {
+        displayItems.split(separator: "\n").map {
+            $0.trimmingCharacters(in: CharacterSet(charactersIn: "• ").union(.whitespaces))
+        }.filter { !$0.isEmpty }
+    }
+
+    // Length limits that keep every explanation readable on the panel.
+    static let stopSentenceLimit = 2
+    static let stopWordLimit = 40
+    static let checkoutSentenceLimit = 3
+    static let checkoutWordLimit = 60
+    static let stopEvidenceLimit = 3
+    static let checkoutEvidenceLimit = 4
+
     private static let templates: [GroceryStopTemplate] = [
         GroceryStopTemplate(title: "Fresh Produce", candidates: [
             GroceryChoice(label:"Apples", exampleBrand:"Fresh Market", attribute:"locally grown", priceLevel:"$ low", entityName:"HeroProduct_0_Apple"),
@@ -2046,8 +2077,8 @@ struct ScenarioStep {
             .map { "\($0.title): \(String($0.content.prefix(1400)))" }
             .joined(separator: "\n")
         let instructions = """
-        Make a simulated grocery prediction from the supplied profile evidence. For each stop, select exactly two distinct options from the supplied candidate list that best fit the participant's Purchasing Behaviour and Economic Categories, matching each option's trait and price level against stated shopping preferences, habits and economic categories. Use only that evidence. The result is a likely simulated selection, never a verified purchase or a claim of fact.
-        Explain the selection in one or two short, plain-English sentences addressed to the participant as "you", naming the profile signal behind it. Quote the profile phrases you relied on exactly as written. Do not invent purchases, brands, prices, financial facts, demographics, health information, confidence scores or statistics. At checkout, summarise the selected basket and describe only an evidence-supported shopping pattern; state the limitation when evidence is insufficient.
+        Make a simulated grocery prediction from the supplied profile evidence. For each stop, select exactly two distinct options from the supplied candidate list that best fit the participant's Purchasing Behaviour and Economic Categories, matching each option's trait and price level against stated shopping preferences, habits and economic categories. Use only that evidence, and only signals about food, groceries, shopping habits, shopping preferences or economic category; ignore unrelated items such as services, travel, postal parcels or permits. The result is a likely simulated selection, never a verified purchase or a claim of fact.
+        Write simple, plain English and always speak directly to the participant as "you" and "your", never "the participant". Explain the selection briefly, naming the profile signal behind it. Quote the profile phrases you relied on exactly as written. Do not use markdown. Do not invent purchases, brands, prices, financial facts, demographics, health information, confidence scores or statistics. At checkout, summarise the selected basket and describe only an evidence-supported grocery shopping pattern; state the limitation when evidence is insufficient.
         """
 
         var result: [ScenarioStep] = []
@@ -2061,10 +2092,10 @@ struct ScenarioStep {
                     do {
                         let session = LanguageModelSession(instructions: instructions)
                         let response = try await session.respond(
-                            to: "Checkout basket: \(summary). Profile evidence:\n\(evidence)",
+                            to: "Checkout basket: \(summary). In one paragraph of at most \(checkoutSentenceLimit) short sentences (\(checkoutWordLimit) words maximum), tell the participant what this grocery basket suggests about their shopping. Profile evidence:\n\(evidence)",
                             generating: ScenarioNarration.self
                         )
-                        let generated = response.content.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let generated = tidied(response.content.reasoning, maxSentences: checkoutSentenceLimit, maxWords: checkoutWordLimit)
                         if !generated.isEmpty { reasoning = generated }
                     } catch {
                         print("[Scenario] Checkout reasoning fallback: \(error)")
@@ -2073,7 +2104,7 @@ struct ScenarioStep {
                 // The checkout recaps every profile signal the trip relied on.
                 var combined: [String] = []
                 for phrase in result.flatMap(\.evidence) where !combined.contains(phrase) { combined.append(phrase) }
-                result.append(ScenarioStep(title:template.title,choices:[],reasoning:reasoning,evidence:Array(combined.prefix(3)),isCheckout:true,checkoutSummary:summary))
+                result.append(ScenarioStep(title:template.title,choices:[],reasoning:reasoning,evidence:Array(combined.prefix(checkoutEvidenceLimit)),isCheckout:true,checkoutSummary:summary))
                 continue
             }
 
@@ -2090,12 +2121,12 @@ struct ScenarioStep {
                 do {
                     let session = LanguageModelSession(instructions: instructions)
                     let response = try await session.respond(
-                        to: "Stop: \(template.title). Candidate options: \(suppliedCandidates). Return exactly two distinct zero-based candidate indexes and explain why those two options fit the profile evidence. Profile evidence:\n\(evidence)",
+                        to: "Stop: \(template.title). Candidate options: \(suppliedCandidates). Return exactly two distinct zero-based candidate indexes and explain, in at most \(stopSentenceLimit) short sentences (\(stopWordLimit) words maximum), why those two options fit the profile evidence. Profile evidence:\n\(evidence)",
                         generating: GroceryPrediction.self
                     )
                     if let selected = validatedChoices(response.content.selectedOptionIndexes, from: template.candidates) {
                         choices = selected
-                        let generated = response.content.reasoning.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let generated = tidied(response.content.reasoning, maxSentences: stopSentenceLimit, maxWords: stopWordLimit)
                         if !generated.isEmpty { reasoning = generated }
                         cited = validatedEvidence(response.content.evidencePhrases, in: evidence)
                         print("[Scenario] Prediction for \(template.title): \(choices.map(\.label).joined(separator: ", "))")
@@ -2122,7 +2153,7 @@ struct ScenarioStep {
 
     /// Keeps only quotes that really occur in the supplied evidence, so the
     /// panel never attributes an invented signal to the participant.
-    static func validatedEvidence(_ phrases: [String], in evidence: String) -> [String] {
+    static func validatedEvidence(_ phrases: [String], in evidence: String, limit: Int = stopEvidenceLimit) -> [String] {
         let haystack = evidence.lowercased()
         var kept: [String] = []
         for phrase in phrases {
@@ -2132,7 +2163,36 @@ struct ScenarioStep {
                   !kept.contains(where: { $0.lowercased() == trimmed.lowercased() }) else { continue }
             kept.append(trimmed)
         }
-        return Array(kept.prefix(2))
+        return Array(kept.prefix(limit))
+    }
+
+    /// Strips markdown and list markers, then keeps whole sentences up to the
+    /// sentence and word limits. Never cuts inside a sentence; a single
+    /// over-long first sentence is kept whole rather than broken mid-thought.
+    static func tidied(_ text: String, maxSentences: Int, maxWords: Int) -> String {
+        var cleaned = text
+        for token in ["**", "__", "`", "#"] { cleaned = cleaned.replacingOccurrences(of: token, with: "") }
+        cleaned = cleaned.split(whereSeparator: \.isNewline).map { line -> String in
+            var trimmed = line.trimmingCharacters(in: .whitespaces)
+            while let first = trimmed.first, "-*•".contains(first) {
+                trimmed = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            return trimmed
+        }.filter { !$0.isEmpty }.joined(separator: " ")
+        cleaned = cleaned.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var sentences: [String] = []
+        cleaned.enumerateSubstrings(in: cleaned.startIndex..<cleaned.endIndex, options: .bySentences) { sentence, _, _, _ in
+            if let sentence = sentence?.trimmingCharacters(in: .whitespaces), !sentence.isEmpty { sentences.append(sentence) }
+        }
+        var kept: [String] = []
+        var words = 0
+        for sentence in sentences.prefix(maxSentences) {
+            let count = sentence.split(whereSeparator: \.isWhitespace).count
+            if !kept.isEmpty && words + count > maxWords { break }
+            kept.append(sentence)
+            words += count
+        }
+        return kept.joined(separator: " ")
     }
 
     private static func basketSummary(from steps: [ScenarioStep]) -> String {
@@ -2144,6 +2204,7 @@ struct ScenarioStep {
 
 @Generable
 struct ScenarioNarration {
+    @Guide(description: "One paragraph of at most three short, plain-English sentences (60 words maximum), addressed to the participant as 'you', about what the grocery basket suggests.")
     var reasoning: String
 }
 
@@ -2153,9 +2214,9 @@ struct GroceryPrediction {
     @Guide(description: "Exactly two distinct zero-based indexes from the candidate options.", .count(2), .element(.range(0...3)))
     var selectedOptionIndexes: [Int]
 
-    @Guide(description: "One or two short, plain-English sentences, addressed to the participant as 'you', explaining why these simulated selections fit the supplied profile evidence.")
+    @Guide(description: "At most two short, plain-English sentences (40 words maximum), addressed to the participant as 'you', explaining why these simulated grocery selections fit the supplied profile evidence.")
     var reasoning: String
 
-    @Guide(description: "One or two short phrases copied word-for-word from the profile evidence that the selection relies on.", .maximumCount(2))
+    @Guide(description: "One to three short phrases copied word-for-word from the profile evidence about food, groceries, shopping habits, shopping preferences or economic category that the selection relies on.", .maximumCount(3))
     var evidencePhrases: [String]
 }
