@@ -10,6 +10,8 @@
 		02153F473010D6E2001E78A4 /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F463010D6E2001E78A4 /* ProfileView.swift */; };
 		02153F4A3010D71E001E78A4 /* PaperSurveyView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F493010D71E001E78A4 /* PaperSurveyView.swift */; };
 		02153F4C3010D74C001E78A4 /* ScenarioView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F4B3010D74C001E78A4 /* ScenarioView.swift */; };
+		A1C0FFEE0000000000000001 /* StoreAssets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000002 /* StoreAssets.swift */; };
+		A1C0FFEE0000000000000003 /* CartControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000004 /* CartControl.swift */; };
 		02153F4E3010D75F001E78A4 /* DeleteView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02153F4D3010D75F001E78A4 /* DeleteView.swift */; };
 		023659BD300EDF8300DE050A /* PersonaEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 023659BC300EDF8300DE050A /* PersonaEngine.swift */; };
 		025A997C2FF7C5040069E701 /* GoogleParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 025A997B2FF7C5040069E701 /* GoogleParser.swift */; };
@@ -45,6 +47,8 @@
 		02153F463010D6E2001E78A4 /* ProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileView.swift; sourceTree = "<group>"; };
 		02153F493010D71E001E78A4 /* PaperSurveyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaperSurveyView.swift; sourceTree = "<group>"; };
 		02153F4B3010D74C001E78A4 /* ScenarioView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScenarioView.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000002 /* StoreAssets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreAssets.swift; sourceTree = "<group>"; };
+		A1C0FFEE0000000000000004 /* CartControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CartControl.swift; sourceTree = "<group>"; };
 		02153F4D3010D75F001E78A4 /* DeleteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteView.swift; sourceTree = "<group>"; };
 		023659BC300EDF8300DE050A /* PersonaEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonaEngine.swift; sourceTree = "<group>"; };
 		025A997B2FF7C5040069E701 /* GoogleParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GoogleParser.swift; sourceTree = "<group>"; };
@@ -218,6 +222,8 @@
 			isa = PBXGroup;
 			children = (
 				02153F4B3010D74C001E78A4 /* ScenarioView.swift */,
+				A1C0FFEE0000000000000002 /* StoreAssets.swift */,
+				A1C0FFEE0000000000000004 /* CartControl.swift */,
 			);
 			path = Scenarios;
 			sourceTree = "<group>";
@@ -341,6 +347,8 @@
 				029A904F3010B597008F273C /* HomeView.swift in Sources */,
 				029A90513010B5B6008F273C /* UploadedView.swift in Sources */,
 				02153F4C3010D74C001E78A4 /* ScenarioView.swift in Sources */,
+				A1C0FFEE0000000000000001 /* StoreAssets.swift in Sources */,
+				A1C0FFEE0000000000000003 /* CartControl.swift in Sources */,
 				02153F4E3010D75F001E78A4 /* DeleteView.swift in Sources */,
 				02153F473010D6E2001E78A4 /* ProfileView.swift in Sources */,
 				025A99812FF7C5300069E701 /* InstagramParser.swift in Sources */,

@@ -67,8 +67,9 @@ enum SeatedLayout {
     /// Straight-line distance from the eyes to the END/NEXT buttons.
     static let overlayDistance: Float = 1.35
     /// The buttons sit this far below the straight-ahead line; the panel stacks
-    /// directly above them, so a step panel's centre lands ~8° below eye level.
-    static let controlsDropDegrees: Float = 23
+    /// directly above them, so a step panel's centre lands ~4° below eye level.
+    /// Kept above the cart's front edge (~25° down) so the cart never hides them.
+    static let controlsDropDegrees: Float = 19
     /// visionOS renders attachments at roughly this many points per metre.
     static let pointsPerMetre: Float = 1360
 
@@ -105,9 +106,14 @@ enum SeatedLayout {
     static let viewerWalkSpeed: Float = 0.9
     static let viewerCatchUpSpeed: Float = 1.1
     /// Above this gap to the replica, the view uses the catch-up pace.
-    static let followComfortGap: Float = 2.6
-    /// The view waits while closer than this to the replica.
-    static let followMinimumGap: Float = 1.9
+    static let followComfortGap: Float = 3.0
+    /// The view waits while closer than this to the replica (about 1.5 m in
+    /// front of the cart).
+    static let followMinimumGap: Float = 2.4
+    /// The replica waits (idle) when the participant falls further behind than
+    /// this, so it never walks out of view. It always walks its first metre.
+    static let replicaLeadMaximum: Float = 3.4
+    static let replicaFreeLead: Float = 1.0
     /// The view starts following once the replica has walked this far.
     static let followStartDistance: Float = 0.4
     /// Time to speed up from standing to walking pace (and to slow down again).
@@ -122,6 +128,40 @@ enum SeatedLayout {
     static let turnStyle: TurnStyle = .smooth
     static let fadeSeconds: Float = 0.3
 
+    // The participant's cart, for a seated person. Tune these first in the pilot.
+    /// `.hands` = the participant pushes the cart; `.auto` = it moves by itself
+    /// after NEXT. `.hands` falls back to `.auto` when hand tracking can't run.
+    static let cartControl: CartControlMode = .hands
+    /// Handle centre: this far below eye height and this far in front of the eyes.
+    static let cartHandleDropBelowEye: Float = 0.50
+    static let cartHandleForwardFromEye: Float = 0.45
+    /// false: the whole cart is scaled evenly (never squashed) so its wheels
+    /// stay on the floor with the handle at seated hand height.
+    /// true: the cart keeps its real size and sits lower than the floor.
+    static let cartKeepsRealSize = false
+
+    // Gripping the handle (metres). A hand grips when its palm is within
+    // `gripRadius` of the handle bar AND it is pinched (thumb–index) or curled
+    // (middle fingertip near the palm). Looser release values stop flicker.
+    static let gripRadius: Float = 0.11
+    static let gripNearRadius: Float = 0.20
+    static let gripReleaseRadius: Float = 0.25
+    static let gripPinchDistance: Float = 0.025
+    static let gripCurlDistance: Float = 0.07
+    static let releasePinchDistance: Float = 0.045
+    static let releaseCurlDistance: Float = 0.10
+    // Pushing: forward hand movement since gripping, past a dead-zone, sets the
+    // speed (full speed at `pushFullSpeed`); smoothed and rate-limited.
+    static let pushDeadZone: Float = 0.05
+    static let pushFullSpeed: Float = 0.13
+    static let maxPushSpeed: Float = 0.8
+    static let pushAcceleration: Float = 1.4
+    static let pushSmoothing: Float = 10
+    /// After a button press, hands can't grip for this long (seconds).
+    static let buttonPressGripPause: Double = 0.6
+    /// Offer "Move automatically" after this long without moving (seconds).
+    static let autoMoveOfferSeconds: Double = 20
+
     static var controlsHeight: CGFloat { buttonHeight + controlsPadding * 2 }
     static var overlayHeight: CGFloat { panelAreaHeight + panelToButtonsGap + controlsHeight }
 }
@@ -133,6 +173,7 @@ struct ScenariosMenuView: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.openImmersiveSpace) var openImmersiveSpace
     @Environment(\.dismissWindow) private var dismissWindow
+    @State private var isPreparing = false
 
     var body: some View {
         NavigationStack {
@@ -158,7 +199,8 @@ struct ScenariosMenuView: View {
                             }
                             .padding(.top, 20)
 
-                            ScenarioCard(scenario: .groceryShopping) {
+                            ScenarioCard(scenario: .groceryShopping, isPreparing: isPreparing) {
+                                guard !isPreparing else { return }
                                 Task { await launchGroceryShopping() }
                             }
                         }
@@ -178,6 +220,10 @@ struct ScenariosMenuView: View {
     private func launchGroceryShopping() async {
         print("[Scenario] Launching Grocery Shopping")
         appState.selectedScenario = .groceryShopping
+        // Load the store's models before the participant enters (shows "Preparing…").
+        isPreparing = true
+        await StoreAssets.shared.preload()
+        isPreparing = false
         let result = await openImmersiveSpace(id: "PersonaSpace")
         print("[Scenario] openImmersiveSpace returned: \(result)")
         switch result {
@@ -195,6 +241,7 @@ struct ScenariosMenuView: View {
 
 struct ScenarioCard: View {
     let scenario: ScenarioType
+    var isPreparing = false
     let onLaunch: () -> Void
     var body: some View {
         Button(action: onLaunch) {
@@ -212,7 +259,7 @@ struct ScenarioCard: View {
                         .foregroundStyle(.fieldInkMuted)
                 }
                 Spacer()
-                Text("Launch \u{2192}")
+                Text(isPreparing ? "Preparing…" : "Launch \u{2192}")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.fieldPlum)
             }
@@ -413,7 +460,8 @@ private struct GroceryScenarioControls: View {
 /// What sits above the buttons: a status line while walking, a loading panel
 /// while the choices are being prepared, or the full explanation panel.
 enum GroceryOverlayMode: Equatable {
-    case status(String)
+    /// `offerAutoMove`: show "Move automatically" under the line (hands mode only).
+    case status(String, offerAutoMove: Bool)
     case loading(title: String, stepNumber: Int, stepCount: Int)
     case panel(GroceryPanelContent)
 }
@@ -461,20 +509,38 @@ private struct GroceryScenarioOverlay: View {
     let nextEnabled: Bool
     let onEnd: () -> Void
     let onNext: () -> Void
+    let onAutoMove: () -> Void
 
     var body: some View {
         VStack(spacing: SeatedLayout.panelToButtonsGap) {
             ZStack(alignment: .bottom) {
                 Color.clear
                 switch mode {
-                case .status(let text):
-                    Text(text)
-                        .font(.system(size: SeatedLayout.statusLabelSize, weight: .semibold))
-                        .foregroundStyle(PanelStyle.ink)
-                        .padding(.horizontal, 28).padding(.vertical, 14)
-                        .background(PanelStyle.paper, in: Capsule())
-                        .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
-                        .transition(.opacity)
+                case .status(let text, let offerAutoMove):
+                    VStack(spacing: 18) {
+                        Text(text)
+                            .font(.system(size: SeatedLayout.statusLabelSize, weight: .semibold))
+                            .foregroundStyle(PanelStyle.ink)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 28).padding(.vertical, 14)
+                            .background(PanelStyle.paper, in: Capsule())
+                            .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
+                        if offerAutoMove {
+                            Button(action: onAutoMove) {
+                                Text("Move automatically")
+                                    .font(.system(size: SeatedLayout.statusLabelSize, weight: .semibold))
+                                    .foregroundStyle(PanelStyle.green)
+                                    .padding(.horizontal, 28).padding(.vertical, 14)
+                                    .background(PanelStyle.paper, in: Capsule())
+                                    .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
+                                    .contentShape(.hoverEffect, Capsule())
+                                    .contentShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .hoverEffect(.highlight)
+                        }
+                    }
+                    .transition(.opacity)
                 case .loading(let title, let stepNumber, let stepCount):
                     GroceryLoadingPanel(title: title, stepNumber: stepNumber, stepCount: stepCount)
                         .transition(.opacity)
@@ -541,6 +607,26 @@ typealias FloorPoint = SIMD2<Float>
 
 func degrees(_ value: Float) -> Float { value * .pi / 180 }
 
+/// Stable pseudo-random value in −1…1 for a seed, so shelf variations are the
+/// same on every launch and for every participant.
+func jitter(_ seed: Int) -> Float {
+    let x = sin(Float(seed % 100_000) * 12.9898) * 43758.5453
+    return (x - x.rounded(.down)) * 2 - 1
+}
+
+/// Soft contact shadow under floor objects so they don't look like they float.
+@MainActor
+func addGroundingShadow(to entity: Entity) {
+    forEachModel(in: entity) { $0.components.set(GroundingShadowComponent(castsShadow: true)) }
+}
+
+/// Calls `body` for the entity and every descendant that has a model.
+@MainActor
+func forEachModel(in entity: Entity, _ body: (Entity) -> Void) {
+    if entity.components[ModelComponent.self] != nil { body(entity) }
+    for child in entity.children { forEachModel(in: child, body) }
+}
+
 enum TurnStyle { case smooth, fade }
 
 /// Yaw 0 faces down the store (−z); positive yaw turns left (towards −x).
@@ -593,7 +679,7 @@ enum StorePath {
         StoreStop(name: "Pantry Snacks",
                   replicaPath: [FloorPoint(0.7, -13.35), FloorPoint(0.7, -22.5)],
                   replicaFacing: degrees(-90),
-                  viewerPath: [FloorPoint(-0.3, -13.0), FloorPoint(-0.3, -20.3)], viewerFacing: 0),
+                  viewerPath: [FloorPoint(-0.1, -12.2), FloorPoint(-0.3, -20.3)], viewerFacing: 0),
         // Along the right-hand side to the beverages shelf.
         StoreStop(name: "Drinks",
                   replicaPath: [FloorPoint(0.7, -30.5)], replicaFacing: degrees(-90),
@@ -661,15 +747,20 @@ struct GroceryTripMotion {
     }
     enum Action: Equatable { case turn(Float), walk(FloorPoint) }
 
-    /// The replica's trolley footprint, as distances in front of the replica and half-width.
-    static let trolleyNear: Float = 0.40, trolleyFar: Float = 0.70, trolleyHalfWidth: Float = 0.22
+    /// The participant's cart footprint in front of the viewer (largest seated
+    /// size), used by the clearance check.
+    static let cartNear: Float = 0.30, cartFar: Float = 1.35, cartHalfWidth: Float = 0.30
 
     private(set) var replica: Pose
     private(set) var viewer: Pose
     /// Replica speed this step (m/s); drives the walking animation.
     private(set) var replicaSpeed: Float = 0
     private(set) var replicaIsTurning = false
+    /// The replica is standing still waiting for the participant to catch up.
+    private(set) var replicaIsWaiting = false
     private(set) var viewerIsMoving = false
+    /// Participant's walking speed this step (m/s).
+    private(set) var viewerSpeed: Float = 0
     /// 0…1 black-out used by the `.fade` turn style.
     private(set) var fadeOpacity: Float = 0
     var turnStyle: TurnStyle
@@ -680,7 +771,7 @@ struct GroceryTripMotion {
     private var viewerFrom: Pose
     private var replicaElapsed: Float = 0
     private var viewerElapsed: Float = 0
-    private var viewerSpeed: Float = 0
+    private var replicaWalkSpeed: Float = 0
     private var replicaTravelled: Float = 0
     private var viewerStarted = false
 
@@ -695,11 +786,11 @@ struct GroceryTripMotion {
     var replicaArrived: Bool { replicaActions.isEmpty }
     var isFinished: Bool { replicaActions.isEmpty && viewerActions.isEmpty }
 
-    /// Trolley corners in store coordinates, for clearance checks.
-    var trolleyCorners: [FloorPoint] {
-        [Self.trolleyNear, Self.trolleyFar].flatMap { distance in
-            [Float(-1), 1].map { side in
-                replica.position + replica.forward * distance + replica.right * (side * Self.trolleyHalfWidth)
+    /// The participant's cart outline in store coordinates, for clearance checks.
+    var cartOutline: [FloorPoint] {
+        stride(from: Self.cartNear, through: Self.cartFar, by: 0.15).flatMap { distance in
+            [Float(-1), 0, 1].map { side in
+                viewer.position + viewer.forward * distance + viewer.right * (side * Self.cartHalfWidth)
             }
         }
     }
@@ -709,7 +800,7 @@ struct GroceryTripMotion {
         viewerActions = Self.actions(from: viewer, through: stop.viewerPath, facing: stop.viewerFacing)
         replicaFrom = replica; viewerFrom = viewer
         replicaElapsed = 0; viewerElapsed = 0
-        viewerSpeed = 0; replicaTravelled = 0
+        viewerSpeed = 0; replicaWalkSpeed = 0; replicaTravelled = 0
         viewerStarted = false; fadeOpacity = 0
     }
 
@@ -757,14 +848,17 @@ struct GroceryTripMotion {
         return 1 - 0.5 * acceleration * left * left
     }
 
-    mutating func step(_ dt: Float) {
+    /// - Parameter viewerSpeedCommand: the participant's push speed, or nil for
+    ///   the automatic pace.
+    mutating func step(_ dt: Float, viewerSpeedCommand: Float? = nil) {
         stepReplica(dt)
-        stepViewer(dt)
+        stepViewer(dt, command: viewerSpeedCommand)
     }
 
     private mutating func stepReplica(_ dt: Float) {
         replicaSpeed = 0
         replicaIsTurning = false
+        replicaIsWaiting = false
         guard let action = replicaActions.first else { return }
         replicaElapsed += dt
         switch action {
@@ -776,15 +870,25 @@ struct GroceryTripMotion {
             replica.yaw = replicaFrom.yaw + delta * t * t * (3 - 2 * t)
             if t >= 1 { replica.yaw = target; advanceReplica() }
         case .walk(let target):
-            let ramp = SeatedLayout.walkRampSeconds
-            let duration = simd_distance(replicaFrom.position, target) / SeatedLayout.replicaWalkSpeed + ramp
-            let before = replica.position
-            let progress = Self.trapezoid(replicaElapsed, duration: duration, ramp: ramp)
-            replica.position = replicaFrom.position + (target - replicaFrom.position) * progress
-            let moved = simd_distance(before, replica.position)
-            replicaTravelled += moved
-            replicaSpeed = moved / max(dt, 0.0001)
-            if replicaElapsed >= duration { replica.position = target; advanceReplica() }
+            // Walk on unless the participant has fallen too far behind.
+            let gap = simd_distance(viewer.position, replica.position)
+            let waiting = replicaTravelled >= SeatedLayout.replicaFreeLead && gap > SeatedLayout.replicaLeadMaximum && !viewerActions.isEmpty
+            let remaining = simd_distance(replica.position, target)
+            let acceleration = SeatedLayout.replicaWalkSpeed / SeatedLayout.walkRampSeconds
+            var desired: Float = waiting ? 0 : SeatedLayout.replicaWalkSpeed
+            desired = min(desired, (2 * acceleration * remaining).squareRoot())
+            // Ease to a stop as the lead approaches its limit (after the free first metre).
+            if replicaTravelled >= SeatedLayout.replicaFreeLead && !viewerActions.isEmpty {
+                desired = min(desired, (2 * acceleration * max(0, SeatedLayout.replicaLeadMaximum - gap)).squareRoot())
+            }
+            replicaWalkSpeed = desired > replicaWalkSpeed ? min(desired, replicaWalkSpeed + acceleration * dt)
+                                                          : max(desired, replicaWalkSpeed - acceleration * dt)
+            replicaIsWaiting = waiting && replicaWalkSpeed < 0.05
+            let stepLength = min(remaining, replicaWalkSpeed * dt)
+            if remaining > 0.0001 { replica.position += (target - replica.position) / remaining * stepLength }
+            replicaTravelled += stepLength
+            replicaSpeed = stepLength / max(dt, 0.0001)
+            if remaining - stepLength < 0.003 { replica.position = target; replicaWalkSpeed = 0; advanceReplica() }
         }
     }
 
@@ -794,7 +898,7 @@ struct GroceryTripMotion {
         replicaFrom = replica
     }
 
-    private mutating func stepViewer(_ dt: Float) {
+    private mutating func stepViewer(_ dt: Float, command: Float?) {
         viewerIsMoving = false
         guard let action = viewerActions.first else { return }
         if !viewerStarted {
@@ -826,13 +930,14 @@ struct GroceryTripMotion {
             let remaining = simd_distance(viewer.position, target)
             let gap = simd_distance(viewer.position, replica.position)
             let acceleration = SeatedLayout.viewerCatchUpSpeed / SeatedLayout.walkRampSeconds
-            var desired: Float = gap > SeatedLayout.followComfortGap ? SeatedLayout.viewerCatchUpSpeed : SeatedLayout.viewerWalkSpeed
+            var desired: Float = command ?? (gap > SeatedLayout.followComfortGap ? SeatedLayout.viewerCatchUpSpeed : SeatedLayout.viewerWalkSpeed)
             if !replicaActions.isEmpty && gap < SeatedLayout.followMinimumGap { desired = 0 }
             desired = min(desired, (2 * acceleration * remaining).squareRoot())
             viewerSpeed = desired > viewerSpeed ? min(desired, viewerSpeed + acceleration * dt)
                                                 : max(desired, viewerSpeed - acceleration * dt)
             let stepLength = min(remaining, viewerSpeed * dt)
             if remaining > 0.0001 { viewer.position += (target - viewer.position) / remaining * stepLength }
+            viewerIsMoving = stepLength > 0.0001
             if remaining - stepLength < 0.003 { viewer.position = target; viewerSpeed = 0; advanceViewer() }
         }
     }
@@ -872,28 +977,51 @@ enum StorePathCheck {
             replicaStand = stop.replicaPath.last ?? replicaStand
             viewerStand = stop.viewerPath.last ?? viewerStand
         }
-        var motion = GroceryTripMotion(turnStyle: turnStyle)
-        let dt: Float = 1 / 30
-        for stop in StorePath.stops {
-            motion.begin(stop)
-            var time: Float = 0
-            while !motion.isFinished && time < 180 {
-                motion.step(dt); time += dt
-                check(motion.replica.position, margin: StorePath.clearance, "replica", leg: stop.name)
-                check(motion.viewer.position, margin: StorePath.clearance, "participant's view", leg: stop.name)
-                for corner in motion.trolleyCorners {
-                    check(corner, margin: 0.02, "replica's trolley", leg: stop.name)
-                    if simd_distance(corner, motion.viewer.position) < StorePath.clearance {
-                        note("\(stop.name): participant's view within \(StorePath.clearance) m of the replica's trolley")
+        // Replay the motion: once at the automatic pace, and once with a
+        // participant who keeps stopping and starting (to catch deadlocks).
+        for pushing in [false, true] {
+            var motion = GroceryTripMotion(turnStyle: turnStyle)
+            let dt: Float = 1 / 30
+            let mode = pushing ? " (stop-and-go pushing)" : ""
+            for stop in StorePath.stops {
+                motion.begin(stop)
+                var time: Float = 0
+                while !motion.isFinished && time < 300 {
+                    let command: Float? = pushing ? (time.truncatingRemainder(dividingBy: 5) < 3 ? SeatedLayout.maxPushSpeed : 0) : nil
+                    motion.step(dt, viewerSpeedCommand: command); time += dt
+                    let leg = stop.name + mode
+                    check(motion.replica.position, margin: StorePath.clearance, "replica", leg: leg)
+                    check(motion.viewer.position, margin: StorePath.clearance, "participant's view", leg: leg)
+                    for point in motion.cartOutline {
+                        check(point, margin: 0.02, "participant's cart", leg: leg)
+                        if simd_distance(point, motion.replica.position) < 0.35 {
+                            note("\(leg): replica within 0.35 m of the participant's cart")
+                        }
+                    }
+                    if simd_distance(motion.replica.position, motion.viewer.position) < 1.2 {
+                        note("\(leg): participant's view within 1.2 m of the replica")
                     }
                 }
-                if simd_distance(motion.replica.position, motion.viewer.position) < 1.2 {
-                    note("\(stop.name): participant's view within 1.2 m of the replica")
-                }
+                if !motion.isFinished { note("\(stop.name)\(mode): leg did not finish") }
             }
-            if !motion.isFinished { note("\(stop.name): leg did not finish") }
         }
         return found
+    }
+}
+
+/// First-time instruction near the cart handle (hands mode only).
+private struct CartHintView: View {
+    let visible: Bool
+
+    var body: some View {
+        Text("Hold the cart handle and push forward to move")
+            .font(.system(size: 26, weight: .semibold))
+            .foregroundStyle(PanelStyle.ink)
+            .padding(.horizontal, 26).padding(.vertical, 14)
+            .background(PanelStyle.paper, in: Capsule())
+            .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
+            .opacity(visible ? 1 : 0)
+            .animation(.easeOut(duration: 0.4), value: visible)
     }
 }
 
@@ -1155,14 +1283,33 @@ struct ImmersiveExperienceView: View {
     @State private var pickupInProgress = false
     @State private var lastTick: TimeInterval = 0
     @State private var collectedNames = Set<String>()
-    @State private var basketMaterials: [String: [any RealityKit.Material]] = [:]
-    // The replica: an avatar pushing the silver trolley, whose basket fills up.
+    /// Items the replica has put in the participant's cart (later on the belt).
+    @State private var collectedItems: [Entity] = []
+    @State private var glowMaterials: [ObjectIdentifier: [any RealityKit.Material]] = [:]
+    // The replica walks ahead of the participant; a Mixamo character when
+    // available, otherwise simple shapes with swinging limbs.
     @State private var replica = Entity()
     @State private var replicaUpper = Entity()
     @State private var replicaLegs: [Entity] = []
     @State private var replicaArms: [Entity] = []
-    @State private var trolley = Entity()
-    @State private var basket = Entity()
+    @State private var replicaCharacter: Entity?
+    @State private var replicaAnimation = ""
+    // The participant's cart: fixed in front of them in the seated rig.
+    @State private var cart = Entity()
+    @State private var cartBasket = Entity()
+    @State private var cartHandleLocal = SIMD3<Float>(0, 1.05, 0.21)
+    @State private var cartHandleHalfWidth: Float = 0.27
+    @State private var cartHighlight = ModelEntity()
+    @State private var cartWheels: [(entity: Entity, rest: simd_quatf)] = []
+    @State private var wheelAngle: Float = 0
+    @State private var cartHint: Entity?
+    // Hands: who moves the cart, and the participant's grip and push.
+    @State private var handInput = HandTrackingInput()
+    @State private var pushController = CartPushController()
+    @State private var controlMode = CartControlMode.auto
+    @State private var hasPushedOnce = false
+    @State private var lastMovementTime: TimeInterval = 0
+    @State private var offerAutoMove = false
     @State private var motion = GroceryTripMotion()
     @State private var walkCycle: Float = 0
     @State private var strideAmount: Float = 0
@@ -1185,7 +1332,8 @@ struct ImmersiveExperienceView: View {
     @State private var vignette = Entity()
     @State private var vignetteOpacity: Float = 0
     @State private var fadeCover = Entity()
-    @State private var products: [String: ModelEntity] = [:]
+    /// Pickable products by name (placeholder shapes or loaded models).
+    @State private var products: [String: Entity] = [:]
     @State private var originalColors: [String: UIColor] = [:]
     @State private var outlineNames = Set<String>()
 
@@ -1207,8 +1355,8 @@ struct ImmersiveExperienceView: View {
     // SeatedLayout.authoredEyeHeight (1.6 m); bodyRig's scale maps that onto
     // the participant's measured eye height.
     private let authoredEye = SeatedLayout.authoredEyeHeight
-    // Shoulder angles for the replica's arms: on the trolley handle, and reaching to a shelf.
-    private let pushingArmAngle = degrees(50)
+    // Shoulder angles for the replica's arms: hanging, and reaching to a shelf.
+    private let restingArmAngle = degrees(4)
     private let reachingArmAngle = degrees(95)
 
     private var nextControlTitle: String {
@@ -1228,10 +1376,14 @@ struct ImmersiveExperienceView: View {
     private var overlayMode: GroceryOverlayMode {
         switch state {
         case .intro:
-            return .status("Your replica is getting ready…")
+            return .status("Your replica is getting ready…", offerAutoMove: false)
         case .walking(let next):
             let name = StorePath.stops[next].name
-            return .status(name == "At the Checkout" ? "Walking to the checkout…" : "Walking to \(name)…")
+            let destination = name == "At the Checkout" ? "the checkout" : name
+            if controlMode == .hands && !motion.isFinished && motion.viewerSpeed < 0.05 && pushController.speed < 0.05 {
+                return .status("Push the cart to follow your replica to \(destination)", offerAutoMove: offerAutoMove)
+            }
+            return .status("Walking to \(destination)…", offerAutoMove: false)
         case .atStop(let current):
             if let panelContent { return .panel(panelContent) }
             return .loading(title: StorePath.stops[current].name, stepNumber: current + 1, stepCount: StorePath.stops.count)
@@ -1240,6 +1392,8 @@ struct ImmersiveExperienceView: View {
 
     var body: some View {
         RealityView { content, attachments in
+            // Normally already done in the window ("Preparing…"); a no-op then.
+            await StoreAssets.shared.preload()
             do {
                 try buildStructure()
                 try buildEntrance()
@@ -1255,7 +1409,7 @@ struct ImmersiveExperienceView: View {
                 try buildOuterAisles()
                 try buildCheckout()
                 try buildNPCs()
-                try buildTrolley()
+                try buildCart()
                 buildReplica()
                 titleCard.name = "TitleCard"; titleCard.position = [0, authoredEye - 0.1, -1.3]
                 buildVignette()
@@ -1264,7 +1418,7 @@ struct ImmersiveExperienceView: View {
                 content.add(environmentLight)
                 rig.name = "SeatedRig"; bodyRig.name = "BodyRig"
                 bodyRig.addChild(titleCard)
-                rig.addChild(world); rig.addChild(bodyRig)
+                rig.addChild(world); rig.addChild(bodyRig); rig.addChild(cart)
                 // Attachments are already sized in metres from their SwiftUI
                 // point size, so the overlay is never scaled.
                 if let controls = attachments.entity(for: "ExperienceOverlay") {
@@ -1272,18 +1426,32 @@ struct ImmersiveExperienceView: View {
                     rig.addChild(controls)
                     overlay = controls
                 }
+                if let hint = attachments.entity(for: "CartHint") {
+                    hint.name = "CartHint"
+                    rig.addChild(hint)
+                    cartHint = hint
+                }
                 applyMotion()
                 // Hidden until it has been turned to face the seated participant.
                 rig.isEnabled = false
                 content.add(rig)
                 content.add(vignette)
                 content.add(fadeCover)
-                let count = [world,bodyRig].reduce(0) { $0 + entityCount($1) }
-                print("[Scenario] Store entity count: \(count)")
+                let count = [world,bodyRig,cart].reduce(0) { $0 + entityCount($1) }
+                print(String(format: "[Scenario] Store entity count: %d (%d models loaded in %.2f s)", count, StoreAssets.shared.loadedCount, StoreAssets.shared.loadSeconds))
                 // Raised from 900: 4 more shelf-based zones (~40 named
                 // products each) were added in the Section 4 store expansion.
                 assert(count < 1400,"Supermarket exceeds entity budget: \(count)")
                 #if DEBUG
+                // Test model beside the start of the store (see StoreAssets.swift).
+                if ProcessInfo.processInfo.arguments.contains("--preview-asset-test"),
+                   let test = StoreAssets.shared.instance(AssetCatalog.testAsset, named:"TestAsset") {
+                    test.position = [2.0,0,-2.6]
+                    addGroundingShadow(to: test); world.addChild(test)
+                    let bounds = test.visualBounds(relativeTo:world)
+                    print(String(format:"[Assets] Test crate placed: %.2f m tall, base at y = %.3f, centre x %.2f z %.2f",
+                                 bounds.extents.y, bounds.min.y, bounds.center.x, bounds.center.z))
+                }
                 let warnings = StorePathCheck.warnings(turnStyle: motion.turnStyle)
                 print(warnings.isEmpty ? "[Scenario] Store path clearance check passed" : "[Scenario] Store path warnings:\n" + warnings.joined(separator: "\n"))
                 #endif
@@ -1298,8 +1466,14 @@ struct ImmersiveExperienceView: View {
                     nextTitle: nextControlTitle,
                     nextEnabled: nextControlIsEnabled,
                     onEnd: endControlTapped,
-                    onNext: nextControlTapped
+                    onNext: nextControlTapped,
+                    onAutoMove: switchToAutoMove
                 )
+            }
+            Attachment(id: "CartHint") {
+                CartHintView(visible: controlMode == .hands && !hasPushedOnce && {
+                    if case .walking = state { return true }; return false
+                }())
             }
         }
         .overlay {
@@ -1312,6 +1486,7 @@ struct ImmersiveExperienceView: View {
             guard sceneReady else { return }
             revision = appState.dataRevision
             await placeForSeatedViewer(initial: true)
+            await chooseControlMode()
             rig.isEnabled = true
             startTimer(); runIntro()
         }
@@ -1321,6 +1496,17 @@ struct ImmersiveExperienceView: View {
 
     /// Diffuse indoor fill lights vertical and downward-facing surfaces as well as the floor.
     private func buildEnvironmentFill() throws {
+        func receive(_ entity: Entity) {
+            if entity.components[ModelComponent.self] != nil {
+                entity.components.set(ImageBasedLightReceiverComponent(imageBasedLight:environmentLight))
+            }
+            for child in entity.children { receive(child) }
+        }
+        if let hdri = StoreAssets.shared.environment {
+            environmentLight.components.set(ImageBasedLightComponent(source:.single(hdri),intensityExponent:0.6))
+            for entity in [world,bodyRig,cart] { receive(entity) }
+            return
+        }
         let renderer = UIGraphicsImageRenderer(size:CGSize(width:512,height:256))
         let panorama = renderer.image { context in
             for row in 0..<256 {
@@ -1332,13 +1518,7 @@ struct ImmersiveExperienceView: View {
         guard let image = panorama.cgImage else { return }
         let resource = try EnvironmentResource(equirectangular:image)
         environmentLight.components.set(ImageBasedLightComponent(source:.single(resource),intensityExponent:0.5))
-        func receive(_ entity: Entity) {
-            if entity.components[ModelComponent.self] != nil {
-                entity.components.set(ImageBasedLightReceiverComponent(imageBasedLight:environmentLight))
-            }
-            for child in entity.children { receive(child) }
-        }
-        for entity in [world,bodyRig] { receive(entity) }
+        for entity in [world,bodyRig,cart] { receive(entity) }
     }
 
     private func packageName(tag: String, type: Int) -> String {
@@ -1432,20 +1612,38 @@ struct ImmersiveExperienceView: View {
         let secondaryColor = UIColor(red:0.888,green:0.885,blue:0.878,alpha:1)
         // Subtle procedural speckle instead of a flat fill — see
         // ProceduralTexture above for why this is generated, not a real image.
-        world.addChild(try primary.entity("PorcelainPrimary",materials:[Market.material(primaryColor,roughness:0.28,texture:ProceduralTexture.speckle(base:primaryColor))]))
-        world.addChild(try secondary.entity("PorcelainSecondary",materials:[Market.material(secondaryColor,roughness:0.28,texture:ProceduralTexture.speckle(base:secondaryColor))]))
+        // Polished porcelain: a light clear-coat gives tiles a slight shine.
+        func floorMaterial(_ color: UIColor) -> PhysicallyBasedMaterial {
+            let texture = StoreAssets.shared.textures[AssetCatalog.floorTexture] ?? ProceduralTexture.speckle(base:color)
+            var material = Market.material(color,roughness:0.28,texture:texture)
+            material.clearcoat = .init(floatLiteral:0.35)
+            material.clearcoatRoughness = .init(floatLiteral:0.15)
+            return material
+        }
+        world.addChild(try primary.entity("PorcelainPrimary",materials:[floorMaterial(primaryColor)]))
+        world.addChild(try secondary.entity("PorcelainSecondary",materials:[floorMaterial(secondaryColor)]))
         let tiled: [(String,StoreMesh,UIColor,Bool,Float)] = [
             ("TileGrout",grout,UIColor(red:0.55,green:0.55,blue:0.52,alpha:1),false,0.9),
             ("CeilingPanels",ceiling,UIColor(red:0.968,green:0.968,blue:0.965,alpha:1),false,0.8),
             ("CeilingChannels",channels,UIColor(red:0.88,green:0.88,blue:0.88,alpha:1),false,0.7)]
         for (name,mesh,color,metal,rough) in tiled {
-            let structure = try mesh.entity(name,materials:[Market.material(color,metallic:metal,roughness:rough)])
+            let texture = name == "CeilingPanels" ? StoreAssets.shared.textures[AssetCatalog.ceilingTexture] : nil
+            let structure = try mesh.entity(name,materials:[Market.material(color,metallic:metal,roughness:rough,texture:texture)])
             if name == "CeilingPanels" || name == "CeilingChannels" {
                 structure.components.set(DynamicLightShadowComponent(castsShadow:false))
             }
             world.addChild(structure)
         }
-        world.addChild(try tubes.entity("FluorescentTubes",materials:[Market.material(.white,metallic:true,glow:2.6)]))
+        if let light = StoreAssets.shared.instance(AssetCatalog.ceilingLight) {
+            let drop = light.visualBounds(relativeTo:light).extents.y
+            for row in stride(from: 0, to: rows, by: 2) {
+                let fitting = light.clone(recursive:true)
+                fitting.position = [0, 4.15 - drop, Float(1.2) - Float(row) * Float(1.2) - 0.6]
+                world.addChild(fitting)
+            }
+        } else {
+            world.addChild(try tubes.entity("FluorescentTubes",materials:[Market.material(.white,metallic:true,glow:2.6)]))
+        }
         for index in 0..<22 {
             let light = PointLight()
             light.light.intensity = 1800; light.light.color = UIColor(red:1,green:0.985,blue:0.960,alpha:1); light.light.attenuationRadius = 5.5
@@ -1462,10 +1660,15 @@ struct ImmersiveExperienceView: View {
                 ambient.light.attenuationRadius = 15; ambient.position = [x,3.8,z]; world.addChild(ambient)
             }
         }
-        world.addChild(Market.box("BackWall",[15.6,4.5,0.05],[0,2.25,1.2-roomLength],UIColor(red:0.945,green:0.940,blue:0.932,alpha:1)))
+        // Matte painted walls.
         let wallColor = UIColor(red:0.938,green:0.935,blue:0.928,alpha:1)
-        world.addChild(Market.box("LeftWall",[0.05,4.5,roomLength],[-7.8,2.25,roomCenterZ],wallColor))
-        world.addChild(Market.box("RightWall",[0.05,4.5,roomLength],[7.8,2.25,roomCenterZ],wallColor))
+        let wallPaint = Market.material(wallColor,roughness:0.9,texture:StoreAssets.shared.textures[AssetCatalog.wallTexture])
+        for (name,size,position) in [("BackWall",SIMD3<Float>(15.6,4.5,0.05),SIMD3<Float>(0,2.25,1.2-roomLength)),
+                                     ("LeftWall",SIMD3<Float>(0.05,4.5,roomLength),SIMD3<Float>(-7.8,2.25,roomCenterZ)),
+                                     ("RightWall",SIMD3<Float>(0.05,4.5,roomLength),SIMD3<Float>(7.8,2.25,roomCenterZ))] {
+            let wall = ModelEntity(mesh:.generateBox(size:size),materials:[wallPaint])
+            wall.name = name; wall.position = position; world.addChild(wall)
+        }
         var skirt = StoreMesh()
         skirt.box([15.6,0.08,0.03],at:[0,0.04,1.25-roomLength]); skirt.box([0.03,0.08,roomLength],at:[-7.75,0.04,roomCenterZ]); skirt.box([0.03,0.08,roomLength],at:[7.75,0.04,roomCenterZ])
         world.addChild(try skirt.entity("Skirting",materials:[Market.material(UIColor(white:0.35,alpha:1))]))
@@ -1529,11 +1732,30 @@ struct ImmersiveExperienceView: View {
         let z: Float = -6.5
         var caseFrame = StoreMesh()
         caseFrame.box([0.06,1.15,3.4],at:[-2.0,0.6,z]); caseFrame.box([1.9,0.06,3.4],at:[-1.05,1.18,z])
-        world.addChild(try caseFrame.entity("ProduceCase",materials:[Market.material(UIColor(white:0.85,alpha:1))]))
+        let produceCase = try caseFrame.entity("ProduceCase",materials:[Market.material(UIColor(white:0.85,alpha:1))])
+        addGroundingShadow(to: produceCase); world.addChild(produceCase)
         world.addChild(Market.box("ProduceLiner",[1.8,0.02,3.3],[-1.05,0.96,z],UIColor(red:0.24,green:0.55,blue:0.22,alpha:1)))
         world.addChild(Market.box("MistPlane",[1.8,0.01,3.3],[-1.05,1.5,z],UIColor(white:1,alpha:0.12)))
 
-        func pile(_ name: String, colors: [UIColor], count: Int, radius: Float, spreadZ: Float, xBase: Float) throws {
+        let assets = StoreAssets.shared
+        func pile(_ name: String, colors: [UIColor], count: Int, radius: Float, spreadZ: Float, xBase: Float, model: AssetSpec? = nil) throws {
+            if assets.has(AssetCatalog.crate) {
+                let crate = assets.instance(AssetCatalog.crate, named:"\(name)Crate")!
+                crate.position = [xBase + radius*2.25, 0.965, z + spreadZ - radius*0.3]
+                addGroundingShadow(to: crate); world.addChild(crate)
+            }
+            if let model, assets.has(model) {
+                let group = Entity(); group.name = name
+                for index in 0..<count {
+                    let row = index % 4, layer = index / 4
+                    let item = assets.instance(model)!
+                    item.position = [xBase + Float(row)*(radius*1.5), Float(0.98) + Float(layer)*radius*1.5 - radius, z + spreadZ - Float(layer)*radius*0.4]
+                    item.orientation = simd_quatf(angle:.pi * jitter(index &* 13 &+ count),axis:[0,1,0])
+                    group.addChild(item)
+                }
+                world.addChild(group)
+                return
+            }
             var mesh = StoreMesh()
             for index in 0..<count {
                 let row = index % 4, layer = index / 4
@@ -1544,10 +1766,10 @@ struct ImmersiveExperienceView: View {
             }
             world.addChild(try mesh.entity(name, materials: colors.map { Market.material($0) }))
         }
-        try pile("AppleDisplay", colors:[UIColor(red:0.85,green:0.12,blue:0.10,alpha:1),UIColor(red:0.20,green:0.72,blue:0.18,alpha:1)], count:11, radius:0.06, spreadZ:-1.4, xBase:-1.85)
-        try pile("OrangeDisplay", colors:[UIColor(red:0.95,green:0.52,blue:0.08,alpha:1)], count:10, radius:0.065, spreadZ:-0.5, xBase:-1.85)
-        try pile("TomatoDisplay", colors:[UIColor(red:0.88,green:0.15,blue:0.10,alpha:1)], count:9, radius:0.04, spreadZ:0.4, xBase:-1.85)
-        try pile("BroccoliDisplay", colors:[UIColor(red:0.15,green:0.55,blue:0.15,alpha:1)], count:6, radius:0.07, spreadZ:1.2, xBase:-1.85)
+        try pile("AppleDisplay", colors:[UIColor(red:0.85,green:0.12,blue:0.10,alpha:1),UIColor(red:0.20,green:0.72,blue:0.18,alpha:1)], count:11, radius:0.06, spreadZ:-1.4, xBase:-1.85, model:AssetCatalog.apple)
+        try pile("OrangeDisplay", colors:[UIColor(red:0.95,green:0.52,blue:0.08,alpha:1)], count:10, radius:0.065, spreadZ:-0.5, xBase:-1.85, model:AssetCatalog.orange)
+        try pile("TomatoDisplay", colors:[UIColor(red:0.88,green:0.15,blue:0.10,alpha:1)], count:9, radius:0.04, spreadZ:0.4, xBase:-1.85, model:AssetCatalog.tomato)
+        try pile("BroccoliDisplay", colors:[UIColor(red:0.15,green:0.55,blue:0.15,alpha:1)], count:6, radius:0.07, spreadZ:1.2, xBase:-1.85, model:AssetCatalog.broccoli)
 
         var bananas = StoreMesh()
         for index in 0..<8 {
@@ -1577,23 +1799,26 @@ struct ImmersiveExperienceView: View {
 
         // These named candidates are selected at runtime by FoundationModels
         // from the participant's relevant profile evidence.
+        // The picked items use their real models when available (base on the display).
+        func hero(_ name: String, model: AssetSpec, placeholder: () -> ModelEntity, at position: SIMD3<Float>, baseOffset: Float, color: UIColor) {
+            let item: Entity
+            if let loaded = assets.instance(model, named:name) {
+                loaded.position = position - [0, baseOffset, 0]; item = loaded
+            } else {
+                let shape = placeholder(); shape.name = name; shape.position = position
+                originalColors[name] = color; item = shape
+            }
+            products[name] = item; world.addChild(item)
+        }
         let appleColor = UIColor(red:0.85,green:0.12,blue:0.10,alpha:1)
-        let apple = ModelEntity(mesh:.generateSphere(radius:0.062), materials:[Market.material(appleColor)])
-        apple.name = "HeroProduct_0_Apple"; apple.position = [-1.7,1.14,z-1.35]
-        products[apple.name] = apple; originalColors[apple.name] = appleColor
-        world.addChild(apple)
-
+        hero("HeroProduct_0_Apple", model:AssetCatalog.apple, placeholder:{ ModelEntity(mesh:.generateSphere(radius:0.062), materials:[Market.material(appleColor)]) },
+             at:[-1.7,1.14,z-1.35], baseOffset:0.062, color:appleColor)
         let orangeColor = UIColor(red:0.95,green:0.52,blue:0.08,alpha:1)
-        let orange = ModelEntity(mesh:.generateSphere(radius:0.065), materials:[Market.material(orangeColor)])
-        orange.name = "HeroProduct_0_Orange"; orange.position = [-1.7,1.14,z-0.45]
-        products[orange.name] = orange; originalColors[orange.name] = orangeColor
-        world.addChild(orange)
-
+        hero("HeroProduct_0_Orange", model:AssetCatalog.orange, placeholder:{ ModelEntity(mesh:.generateSphere(radius:0.065), materials:[Market.material(orangeColor)]) },
+             at:[-1.7,1.14,z-0.45], baseOffset:0.065, color:orangeColor)
         let bananaColor = UIColor(red:0.98,green:0.88,blue:0.10,alpha:1)
-        let banana = ModelEntity(mesh:.generateCylinder(height:0.16,radius:0.022), materials:[Market.material(bananaColor)])
-        banana.name = "HeroProduct_0_Banana"; banana.position = [-1.7,1.06,z-1.85]
-        products[banana.name] = banana; originalColors[banana.name] = bananaColor
-        world.addChild(banana)
+        hero("HeroProduct_0_Banana", model:AssetCatalog.banana, placeholder:{ ModelEntity(mesh:.generateCylinder(height:0.16,radius:0.022), materials:[Market.material(bananaColor)]) },
+             at:[-1.7,1.06,z-1.85], baseOffset:0.022, color:bananaColor)
 
         for child in world.children where !previous.contains(child.id) { child.position.x -= 0.65 }
         try buildAisleSign("FRESH PRODUCE", x:0, z:z)
@@ -1603,14 +1828,22 @@ struct ImmersiveExperienceView: View {
 
     private func buildDairy() throws {
         let z: Float = -14.5
-        var cabinet = StoreMesh()
-        cabinet.box([0.06,2.4,0.5],at:[-1.85,1.2,z-1.1]); cabinet.box([0.06,2.4,0.5],at:[-1.85,1.2,z+1.1])
-        cabinet.box([1.9,2.4,0.02],at:[-1.85,1.2,z])
-        world.addChild(try cabinet.entity("DairyCabinetFrame",materials:[Market.material(UIColor(white:0.82,alpha:1))]))
-        var glass = Market.material(UIColor(red:0.85,green:0.93,blue:0.96,alpha:1), roughness:0.2)
-        glass.blending = .transparent(opacity: .init(floatLiteral:0.22))
-        let door = ModelEntity(mesh:.generateBox(size:[1.85,2.3,0.02]), materials:[glass])
-        door.position = [-1.83,1.2,z]; world.addChild(door)
+        let assets = StoreAssets.shared
+        if let fridge = assets.instance(AssetCatalog.fridge, named:"DairyFridge") {
+            fridge.position = [-1.85,0,z]
+            addGroundingShadow(to: fridge); world.addChild(fridge)
+        } else {
+            var cabinet = StoreMesh()
+            cabinet.box([0.06,2.4,0.5],at:[-1.85,1.2,z-1.1]); cabinet.box([0.06,2.4,0.5],at:[-1.85,1.2,z+1.1])
+            cabinet.box([1.9,2.4,0.02],at:[-1.85,1.2,z])
+            let frame = try cabinet.entity("DairyCabinetFrame",materials:[Market.material(UIColor(white:0.82,alpha:1))])
+            addGroundingShadow(to: frame); world.addChild(frame)
+            var glass = Market.material(UIColor(red:0.85,green:0.93,blue:0.96,alpha:1), roughness:0.2)
+            glass.blending = .transparent(opacity: .init(floatLiteral:0.22))
+            let door = ModelEntity(mesh:.generateBox(size:[1.85,2.3,0.02]), materials:[glass])
+            door.position = [-1.83,1.2,z]; world.addChild(door)
+        }
+        let dairyModels = [AssetCatalog.milk, AssetCatalog.yoghurt, AssetCatalog.cheese]
         let coolGlow = PointLight(); coolGlow.light.color = UIColor(red:0.80,green:0.90,blue:1.0,alpha:1)
         coolGlow.light.intensity = 400; coolGlow.light.attenuationRadius = 2.2; coolGlow.position = [-1.7,1.6,z]
         world.addChild(coolGlow)
@@ -1623,6 +1856,10 @@ struct ImmersiveExperienceView: View {
             for column in 0..<6 {
                 let x = Float(-2.35) + Float(column)*Float(0.22)
                 let type = (board+column) % 3
+                if let model = assets.instance(dairyModels[type]) {
+                    model.position = [x,y,z]; model.orientation = simd_quatf(angle:degrees(5)*jitter(board &* 11 &+ column),axis:[0,1,0])
+                    world.addChild(model); continue
+                }
                 if type == 0 { items.box([0.07,0.22,0.07],at:[x,y+0.11,z],material:0) }
                 else if type == 1 { items.cylinder(radius:0.045,height:0.09,at:[x,y+0.045,z],material:1) }
                 else { items.box([0.09,0.05,0.09],at:[x,y+0.025,z],material:2) }
@@ -1631,25 +1868,28 @@ struct ImmersiveExperienceView: View {
         }
 
         // Named prediction candidates — see the matching comment in buildProduce().
-        let milkColor = UIColor.white
-        let milk = ModelEntity(mesh:.generateBox(size:[0.07,0.22,0.07]), materials:[Market.material(milkColor)])
-        milk.name = "HeroProduct_1_Milk"; milk.position = [-1.75,1.06,z]
-        let label = ModelEntity(mesh:.generateBox(size:[0.072,0.10,0.001]), materials:[Market.material(UIColor(red:0.10,green:0.30,blue:0.75,alpha:1))])
-        label.position = [0,0.02,0.036]; milk.addChild(label)
-        products[milk.name] = milk; originalColors[milk.name] = milkColor
-        world.addChild(milk)
-
+        func hero(_ name: String, model: AssetSpec, placeholder: () -> ModelEntity, at position: SIMD3<Float>, halfHeight: Float, color: UIColor) {
+            let item: Entity
+            if let loaded = assets.instance(model, named:name) {
+                loaded.position = position - [0, halfHeight, 0]; item = loaded
+            } else {
+                let shape = placeholder(); shape.name = name; shape.position = position
+                originalColors[name] = color; item = shape
+            }
+            products[name] = item; world.addChild(item)
+        }
+        hero("HeroProduct_1_Milk", model:AssetCatalog.milk, placeholder:{
+            let milk = ModelEntity(mesh:.generateBox(size:[0.07,0.22,0.07]), materials:[Market.material(.white)])
+            let label = ModelEntity(mesh:.generateBox(size:[0.072,0.10,0.001]), materials:[Market.material(UIColor(red:0.10,green:0.30,blue:0.75,alpha:1))])
+            label.position = [0,0.02,0.036]; milk.addChild(label)
+            return milk
+        }, at:[-1.75,1.06,z], halfHeight:0.11, color:.white)
         let cheeseColor = UIColor(red:0.95,green:0.85,blue:0.35,alpha:1)
-        let cheese = ModelEntity(mesh:.generateBox(size:[0.09,0.05,0.09]), materials:[Market.material(cheeseColor)])
-        cheese.name = "HeroProduct_1_Cheese"; cheese.position = [-1.75,0.63,z]
-        products[cheese.name] = cheese; originalColors[cheese.name] = cheeseColor
-        world.addChild(cheese)
-
+        hero("HeroProduct_1_Cheese", model:AssetCatalog.cheese, placeholder:{ ModelEntity(mesh:.generateBox(size:[0.09,0.05,0.09]), materials:[Market.material(cheeseColor)]) },
+             at:[-1.75,0.63,z], halfHeight:0.025, color:cheeseColor)
         let yoghurtColor = UIColor(red:0.92,green:0.95,blue:0.75,alpha:1)
-        let yoghurt = ModelEntity(mesh:.generateCylinder(height:0.09,radius:0.045), materials:[Market.material(yoghurtColor)])
-        yoghurt.name = "HeroProduct_1_Yoghurt"; yoghurt.position = [-1.75,1.63,z]
-        products[yoghurt.name] = yoghurt; originalColors[yoghurt.name] = yoghurtColor
-        world.addChild(yoghurt)
+        hero("HeroProduct_1_Yoghurt", model:AssetCatalog.yoghurt, placeholder:{ ModelEntity(mesh:.generateCylinder(height:0.09,radius:0.045), materials:[Market.material(yoghurtColor)]) },
+             at:[-1.75,1.63,z], halfHeight:0.045, color:yoghurtColor)
 
         try buildAisleSign("DAIRY & EGGS", x:-1.75, z:z)
     }
@@ -1714,13 +1954,23 @@ struct ImmersiveExperienceView: View {
         let angle = side == "Left" ? Float.pi / Float(2) : -Float.pi / Float(2)
         shelf.orientation = simd_quatf(angle:angle,axis:[0,1,0])
         var frame = StoreMesh(), rails = StoreMesh()
-        frame.box([0.04,2.2,0.55],at:[-0.72,1.1,0]); frame.box([0.04,2.2,0.55],at:[0.72,1.1,0])
-        frame.box([1.44,2.2,0.02],at:[0,1.1,-0.265])
-        let frameColor = UIColor(red:0.808,green:0.800,blue:0.792,alpha:1)
-        shelf.addChild(try frame.entity("\(tag)Frame",materials:[Market.material(frameColor,roughness:0.5,texture:ProceduralTexture.brushedMetal(base:frameColor))]))
+        let assets = StoreAssets.shared
+        let shelfModel = assets.instance(AssetCatalog.shelf, named:"\(tag)Frame")
+        if let shelfModel {
+            shelfModel.components.set(GroundingShadowComponent(castsShadow:true))
+            shelf.addChild(shelfModel)
+        } else {
+            frame.box([0.04,2.2,0.55],at:[-0.72,1.1,0]); frame.box([0.04,2.2,0.55],at:[0.72,1.1,0])
+            frame.box([1.44,2.2,0.02],at:[0,1.1,-0.265])
+            let frameColor = UIColor(red:0.808,green:0.800,blue:0.792,alpha:1)
+            shelf.addChild(try frame.entity("\(tag)Frame",materials:[Market.material(frameColor,roughness:0.5,texture:ProceduralTexture.brushedMetal(base:frameColor))]))
+        }
+        let productModels = AssetCatalog.productsByAisle[tag] ?? AssetCatalog.productsByAisle["Pantry"]!
         for board in 0..<5 {
-            let y = Float(0.25) + Float(board) * Float(0.4)
-            shelf.addChild(Market.box("\(tag)Board\(board)",[1.44,0.025,0.52],[0,y,0],UIColor(white:0.972,alpha:1)))
+            let y = shelfModel == nil ? Float(0.25) + Float(board) * Float(0.4) : AssetCatalog.shelfBoardHeights[board]
+            if shelfModel == nil {
+                shelf.addChild(Market.box("\(tag)Board\(board)",[1.44,0.025,0.52],[0,y,0],UIColor(white:0.972,alpha:1)))
+            }
             rails.box([1.44,0.035,0.015],at:[0,y,0.267])
             let price = Market.text("\(aisleTitle(tag))  ·  \(["$2.50", "$3.50", "$4.20", "$1.90", "$5.00"][board])*",width:1.2,height:0.028,size:0.024,color:.darkGray)
             price.position = [-0.60,y+0.014,0.278]; shelf.addChild(price)
@@ -1741,10 +1991,19 @@ struct ImmersiveExperienceView: View {
                 else { mesh.box([w,h,d],at:[0,h/Float(2),0]) }
                 mesh.box([w*Float(0.8),h*Float(0.45),0.001],at:[0,h*Float(0.52),d/Float(2)+0.001],material:1)
                 let name = "Product_\(tag)_\(board)_\(column)"
+                let px = Float(-0.60) + Float(column)*Float(0.20)
+                if let model = assets.instance(productModels[type], named:name) {
+                    // Real models get small natural variations; picked items (row 0) are never missing.
+                    let seed = (tag.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) &* 31 &+ board &* 7 &+ column
+                    if board > 0 && jitter(seed) > 0.84 { continue }
+                    model.position = [px + jitter(seed &+ 1) * 0.015, y+0.014, 0.08 + jitter(seed &+ 2) * 0.01]
+                    model.orientation = simd_quatf(angle:degrees(4) * jitter(seed &+ 3),axis:[0,1,0])
+                    products[name] = model; shelf.addChild(model)
+                    continue
+                }
                 let label = color.blendedWithWhite()
                 let labelText = packageName(tag: tag, type: type)
                 let product = try mesh.entity(name,materials:[Market.material(color,roughness:0.4),Market.material(label,texture:ProceduralTexture.packageLabel(labelText, color:color))])
-                let px = Float(-0.60) + Float(column)*Float(0.20)
                 product.position = [px,y+0.014,0.08]
                 if column % 5 == 0 { product.orientation = simd_quatf(angle:Float(4)*Float.pi/Float(180),axis:[0,1,0]) }
                 products[name] = product; originalColors[name] = color; shelf.addChild(product)
@@ -1758,15 +2017,25 @@ struct ImmersiveExperienceView: View {
 
     private func buildCheckout() throws {
         let z: Float = -43
-        var counters = StoreMesh(), belts = StoreMesh()
-        for index in 0..<4 {
-            let x = Float(-2.4) + Float(index)*Float(1.8)
-            counters.box([1.8,0.95,0.65],at:[x,0.475,z])
-            belts.box([1.6,0.02,0.42],at:[x,0.96,z])
+        let assets = StoreAssets.shared
+        if assets.has(AssetCatalog.checkout) {
+            for index in 0..<4 {
+                let counter = assets.instance(AssetCatalog.checkout, named:"CheckoutCounter_\(index)")!
+                counter.position = [Float(-2.4) + Float(index)*Float(1.8), 0, z]
+                addGroundingShadow(to: counter); world.addChild(counter)
+            }
+        } else {
+            var counters = StoreMesh(), belts = StoreMesh()
+            for index in 0..<4 {
+                let x = Float(-2.4) + Float(index)*Float(1.8)
+                counters.box([1.8,0.95,0.65],at:[x,0.475,z])
+                belts.box([1.6,0.02,0.42],at:[x,0.96,z])
+            }
+            let counterEntity = try counters.entity("CheckoutCounters",materials:[Market.material(UIColor(white:0.78,alpha:1))])
+            addGroundingShadow(to: counterEntity); world.addChild(counterEntity)
+            world.addChild(try belts.entity("ConveyorBelts",materials:[Market.material(UIColor(white:0.25,alpha:1))]))
         }
-        world.addChild(try counters.entity("CheckoutCounters",materials:[Market.material(UIColor(white:0.78,alpha:1))]))
-        world.addChild(try belts.entity("ConveyorBelts",materials:[Market.material(UIColor(white:0.25,alpha:1))]))
-        for index in 0..<4 {
+        for index in 0..<4 where !assets.has(AssetCatalog.checkout) {
             let x = Float(-2.4) + Float(index)*Float(1.8)
             // Terminals at the lane's left end: the centre lane's sat behind the END/FINISH buttons.
             world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x-0.65,1.02,z+0.15],.darkGray))
@@ -1784,6 +2053,12 @@ struct ImmersiveExperienceView: View {
 
     private func makeShopper(position: SIMD3<Float>, name: String) -> Entity {
         let root = Entity(); root.name = name; root.position = position
+        let assets = StoreAssets.shared
+        if let character = assets.instance(AssetCatalog.cashier) ?? assets.instance(AssetCatalog.shoppers[0]) {
+            root.addChild(character); addGroundingShadow(to: root)
+            playCharacterAnimation(AssetCatalog.idleAnimation, on: character)
+            return root
+        }
         let color = UIColor(red:0.55,green:0.55,blue:0.57,alpha:1)
         let body = ModelEntity(mesh:.generateBox(size:[0.35,1.3,0.35],cornerRadius:0.175),materials:[Market.material(color)])
         body.position = [0,0.75,0]; root.addChild(body)
@@ -1801,6 +2076,12 @@ struct ImmersiveExperienceView: View {
 
     private func makeNPC(position: SIMD3<Float>, name: String, outfit: UIColor, skin: UIColor) -> Entity {
         let root = Entity(); root.name = name; root.position = position
+        // A Mixamo shopper when available (variants A/B/C in turn), else simple shapes.
+        let variant = AssetCatalog.shoppers[shoppers.count % AssetCatalog.shoppers.count]
+        if let character = StoreAssets.shared.instance(variant, named:"\(name)Character") {
+            root.addChild(character); addGroundingShadow(to: root)
+            return root
+        }
         let torso = ModelEntity(mesh:.generateBox(size:[0.32,0.52,0.18],cornerRadius:0.06),materials:[Market.material(outfit)])
         torso.position = [0,1.02,0]; root.addChild(torso)
         let head = ModelEntity(mesh:.generateSphere(radius:0.115),materials:[Market.material(skin)])
@@ -1819,6 +2100,14 @@ struct ImmersiveExperienceView: View {
     }
 
     private func makeMiniTrolley() -> Entity {
+        // A copy of the real cart when available, handle towards the shopper.
+        if let cart = StoreAssets.shared.instance(AssetCatalog.cart, named:"ShopperCart") {
+            let holder = Entity(); holder.name = "MiniTrolley"
+            cart.scale = .init(repeating:0.9); cart.position = [0,0,0.45]
+            cart.orientation = simd_quatf(angle:.pi,axis:[0,1,0])
+            holder.addChild(cart); addGroundingShadow(to: holder)
+            return holder
+        }
         let root = Entity(); root.name = "MiniTrolley"
         var wire = StoreMesh()
         wire.box([0.3,0.02,0.02],at:[0,0.5,0.15]); wire.box([0.3,0.02,0.02],at:[0,0.5,-0.15])
@@ -1831,6 +2120,10 @@ struct ImmersiveExperienceView: View {
     }
 
     private func makeMiniBasket() -> Entity {
+        if let basket = StoreAssets.shared.instance(AssetCatalog.basket, named:"MiniBasket") {
+            basket.position.y -= 0.12
+            return basket
+        }
         let e = ModelEntity(mesh:.generateBox(size:[0.22,0.16,0.16],cornerRadius:0.02),materials:[Market.material(UIColor(white:0.25,alpha:1))])
         e.name = "MiniBasket"
         return e
@@ -1884,10 +2177,55 @@ struct ImmersiveExperienceView: View {
         world.addChild(staff); shoppers.append(staff)
     }
 
-    // MARK: - Trolley (the replica pushes this one; see buildReplica)
+    // MARK: - The participant's cart
 
-    private func buildTrolley() throws {
-        trolley.name = "ReplicaTrolley"
+    /// The realistic cart model when available, otherwise the wire placeholder.
+    /// Its handle position, basket floor and wheels are recorded for pushing,
+    /// highlighting and placing picked items.
+    private func buildCart() throws {
+        cart.name = "ParticipantCart"
+        if let model = StoreAssets.shared.instance(AssetCatalog.cart, named:"CartModel") {
+            cart.addChild(model)
+            cartHandleLocal = AssetCatalog.cartHandle
+            cartHandleHalfWidth = AssetCatalog.cartHandleHalfWidth
+            cartBasket.position = AssetCatalog.cartBasketFloor
+            // Only wheels whose pivot is at their centre can spin in place.
+            func collectWheels(_ entity: Entity) {
+                if entity.name.lowercased().contains("wheel"),
+                   simd_length(entity.visualBounds(relativeTo:entity).center) < 0.02 {
+                    cartWheels.append((entity, entity.orientation))
+                }
+                for child in entity.children { collectWheels(child) }
+            }
+            collectWheels(model)
+        } else {
+            try buildPlaceholderCart()
+            cartHandleLocal = [0, 1.05, 0.21]
+            cartHandleHalfWidth = 0.27
+            cartBasket.position = [0, 0.63, 0]
+        }
+        cartBasket.name = "CartBasket"
+        cart.addChild(cartBasket)
+        // Soft green bar over the handle: faint when a hand is near, brighter when gripped.
+        cartHighlight = ModelEntity(mesh:.generateBox(size:[cartHandleHalfWidth*2+0.04,0.045,0.045],cornerRadius:0.022),
+                                    materials:[UnlitMaterial(color:Market.green)])
+        cartHighlight.name = "CartHandleHighlight"
+        cartHighlight.position = cartHandleLocal
+        cartHighlight.isEnabled = false
+        cart.addChild(cartHighlight)
+        addGroundingShadow(to: cart)
+    }
+
+    private func updateCartHighlight(_ contact: CartPushController.Contact) {
+        let opacity: Float = contact == .gripping ? 0.65 : (contact == .near ? 0.25 : 0)
+        cartHighlight.isEnabled = opacity > 0
+        var material = UnlitMaterial(color:Market.green)
+        material.blending = .transparent(opacity:.init(floatLiteral:opacity))
+        cartHighlight.model?.materials = [material]
+    }
+
+    private func buildPlaceholderCart() throws {
+        let trolley = cart
         var wire = StoreMesh()
         let w: Float = 0.52, d: Float = 0.34, bottom: Float = 0.62, top: Float = 1
         for y in [bottom,top] {
@@ -1925,18 +2263,48 @@ struct ImmersiveExperienceView: View {
             for z: Float in [-0.15,0.15] {
                 let wheel = ModelEntity(mesh:.generateCylinder(height:0.025,radius:0.06),materials:[Market.material(UIColor(white:0.25,alpha:1))])
                 wheel.position = [x,0.06,z]; wheel.orientation = simd_quatf(angle:Float.pi/Float(2),axis:[0,0,1]); trolley.addChild(wheel)
+                cartWheels.append((wheel, wheel.orientation))
             }
         }
-        basket.name = "TrolleyBasket"; basket.position = [0,0.70,0]; trolley.addChild(basket)
+    }
+
+    /// Keeps the cart handle at seated hand height in front of the participant.
+    /// The cart is scaled evenly (never squashed) so its wheels stay on the floor,
+    /// unless SeatedLayout.cartKeepsRealSize is on.
+    private func positionCart() {
+        var drop = SeatedLayout.cartHandleDropBelowEye, forward = SeatedLayout.cartHandleForwardFromEye
+        #if DEBUG
+        // The simulator's camera can't look down at seated hand height, so this
+        // raises the cart into its view for checking where picked items land.
+        if ProcessInfo.processInfo.arguments.contains("--preview-cart-in-view") { drop = 0.30; forward = 0.95 }
+        #endif
+        let handleHeight = viewerEye.y - drop
+        let scale = SeatedLayout.cartKeepsRealSize ? 1 : max(0.4, handleHeight / cartHandleLocal.y)
+        cart.scale = SIMD3<Float>(repeating:scale)
+        let handle = SIMD3<Float>(viewerEye.x, handleHeight, viewerEye.z - forward)
+        cart.position = handle - cartHandleLocal * scale
+        if let cartHint {
+            cartHint.position = handle + [0, 0.10, -0.12]
+            cartHint.orientation = facing(from: cartHint.position)
+        }
     }
 
     // MARK: - Replica avatar
 
-    /// The participant's replica: the same simple-shape style as the other
-    /// shoppers, with hip and shoulder pivots so it can walk, push the silver
-    /// trolley and reach to a shelf.
+    /// The participant's replica. A Mixamo character (walk / idle / reach
+    /// animations) when available; otherwise the simple-shape figure with hip
+    /// and shoulder pivots so it can walk and reach to a shelf.
     private func buildReplica() {
         replica.name = "Replica"
+        if let character = StoreAssets.shared.instance(AssetCatalog.replica, named:"ReplicaCharacter") {
+            // Characters face +Z; the replica's walking direction is −Z.
+            character.orientation = simd_quatf(angle:.pi,axis:[0,1,0])
+            replica.addChild(character)
+            replicaCharacter = character
+            addGroundingShadow(to: replica)
+            world.addChild(replica)
+            return
+        }
         let outfit = UIColor(red:0.18,green:0.18,blue:0.20,alpha:1)
         let skin = UIColor(red:0.87,green:0.72,blue:0.58,alpha:1)
         let trousers = UIColor(red:0.15,green:0.15,blue:0.18,alpha:1)
@@ -1953,8 +2321,9 @@ struct ImmersiveExperienceView: View {
             let arm = ModelEntity(mesh:.generateCylinder(height:0.44,radius:0.042),materials:[Market.material(outfit)])
             arm.position = [0,-0.22,0]; shoulder.addChild(arm)
             let hand = ModelEntity(mesh:.generateSphere(radius:0.045),materials:[Market.material(skin)])
+            hand.name = side < 0 ? "ReplicaHandLeft" : "ReplicaHandRight"
             hand.position = [0,-0.47,0]; shoulder.addChild(hand)
-            shoulder.orientation = simd_quatf(angle:pushingArmAngle,axis:[1,0,0])
+            shoulder.orientation = simd_quatf(angle:restingArmAngle,axis:[1,0,0])
             replicaUpper.addChild(shoulder); replicaArms.append(shoulder)
         }
         replicaLegs = []
@@ -1966,11 +2335,22 @@ struct ImmersiveExperienceView: View {
             hip.addChild(Market.box("Shoe",[0.10,0.08,0.18],[0,-0.71,-0.035],.darkGray))
             replica.addChild(hip); replicaLegs.append(hip)
         }
-        // The silver trolley, scaled to the avatar, with its handle under the hands.
-        trolley.scale = SIMD3<Float>(repeating:0.85)
-        trolley.position = [0,0,-0.55]
-        replica.addChild(trolley)
+        addGroundingShadow(to: replica)
         world.addChild(replica)
+    }
+
+    /// Plays a looping Mixamo animation (from Store/Anim_*.usdz) on a character.
+    private func playCharacterAnimation(_ name: String, on character: Entity, loop: Bool = true) {
+        guard let animation = StoreAssets.shared.animations[name] ?? character.availableAnimations.first else { return }
+        // Animations target the loaded file's own root, inside the fitted holder.
+        let target = character.children.first?.children.first ?? character
+        target.playAnimation(loop ? animation.repeat() : animation, transitionDuration:0.3, startsPaused:false)
+    }
+
+    /// Where the replica's right hand is, in store coordinates.
+    private func replicaHandPosition() -> SIMD3<Float> {
+        if let hand = replica.findEntity(named:"ReplicaHandRight") { return hand.position(relativeTo:world) }
+        return replica.convert(position:[0.22,1.05,-0.40],to:world)
     }
 
     /// Places the replica and moves the world so the participant sees the scene
@@ -1984,8 +2364,18 @@ struct ImmersiveExperienceView: View {
         replica.orientation = simd_quatf(angle:motion.replica.yaw,axis:[0,1,0])
     }
 
-    /// Legs swing and the upper body bobs slightly only while the replica moves.
+    /// Walk while moving, idle while waiting, reach while picking. Simple-shape
+    /// figure: legs and arms swing and the body bobs only while it moves.
     private func animateReplica(_ dt: Float) {
+        if let character = replicaCharacter {
+            let moving = motion.replicaSpeed > 0.05 || motion.replicaIsTurning
+            let wanted = rightArmReach > 0.01 ? AssetCatalog.reachAnimation : (moving ? AssetCatalog.walkAnimation : AssetCatalog.idleAnimation)
+            if wanted != replicaAnimation {
+                replicaAnimation = wanted
+                playCharacterAnimation(wanted, on: character, loop: wanted != AssetCatalog.reachAnimation)
+            }
+            return
+        }
         let walking = min(Float(1), motion.replicaSpeed / SeatedLayout.replicaWalkSpeed)
         let target = max(walking, motion.replicaIsTurning ? 0.5 : 0)
         strideAmount += (target - strideAmount) * min(Float(1), dt * 8)
@@ -1997,9 +2387,18 @@ struct ImmersiveExperienceView: View {
         replicaUpper.position.y = abs(sin(walkCycle)) * 0.012 * strideAmount
         for (index, shoulder) in replicaArms.enumerated() {
             let reach = index == 1 ? rightArmReach : 0
-            let base = pushingArmAngle + (reachingArmAngle - pushingArmAngle) * reach
-            shoulder.orientation = simd_quatf(angle:base + swing * degrees(3) * (1 - reach),axis:[1,0,0])
+            let base = restingArmAngle + (reachingArmAngle - restingArmAngle) * reach
+            // Arms swing opposite to the legs.
+            shoulder.orientation = simd_quatf(angle:base - swing * degrees(18) * (index == 0 ? 1 : -1) * (1 - reach),axis:[1,0,0])
         }
+    }
+
+    /// Spins the cart's wheels with the participant's speed.
+    private func spinCartWheels(_ dt: Float) {
+        guard motion.viewerSpeed > 0.001 else { return }
+        wheelAngle += motion.viewerSpeed * dt / (0.06 * max(cart.scale.x, 0.1))
+        let spin = simd_quatf(angle:-wheelAngle,axis:[1,0,0])
+        for wheel in cartWheels { wheel.entity.orientation = spin * wheel.rest }
     }
 
     // MARK: - Comfort vignette (Section 3)
@@ -2093,6 +2492,7 @@ struct ImmersiveExperienceView: View {
         bodyRig.position = [eyeInRig.x, 0, eyeInRig.z]
         bodyRig.scale = SIMD3<Float>(repeating: eyeInRig.y / authoredEye)
         positionOverlay()
+        positionCart()
     }
 
     private func positionOverlay() {
@@ -2168,12 +2568,41 @@ struct ImmersiveExperienceView: View {
         }
     }
 
+    /// Hands when they can be used, otherwise automatic movement. Logged for
+    /// the study records.
+    private func chooseControlMode() async {
+        if SeatedLayout.cartControl == .auto {
+            controlMode = .auto
+            print("[Scenario] Cart control mode: auto (researcher setting)")
+            return
+        }
+        let result = await handInput.start()
+        controlMode = result.running ? .hands : .auto
+        print("[Scenario] Cart control mode: \(controlMode.rawValue) (\(result.reason))")
+    }
+
+    /// The participant (or researcher) chose "Move automatically".
+    private func switchToAutoMove() {
+        guard controlMode == .hands else { return }
+        controlMode = .auto
+        offerAutoMove = false
+        handInput.stop()
+        print("[Scenario] Cart control mode: auto (switched with “Move automatically” after \(Int(SeatedLayout.autoMoveOfferSeconds)) s without movement)")
+    }
+
+    /// A button press never turns into a grip on the cart.
+    private func pauseGripAfterButton() {
+        pushController.release(until: Date.timeIntervalSinceReferenceDate + SeatedLayout.buttonPressGripPause)
+    }
+
     private func endControlTapped() {
         print("[Scenario] END tapped")
+        pauseGripAfterButton()
         close(completed:true)
     }
 
     private func nextControlTapped() {
+        pauseGripAfterButton()
         print("[Scenario] NEXT tapped — state: \(state), panel ready: \(panelContent != nil), pickup: \(pickupInProgress)")
         guard case .atStop(let current) = state, panelContent != nil, !pickupInProgress else {
             print("[Scenario] NEXT ignored while preparing or walking")
@@ -2196,6 +2625,8 @@ struct ImmersiveExperienceView: View {
         panelContent = nil
         step = next
         motion.begin(StorePath.stops[next])
+        lastMovementTime = Date.timeIntervalSinceReferenceDate
+        offerAutoMove = false
         state = .walking(next)
         print("[Scenario] Replica walking to stop \(next + 1): \(StorePath.stops[next].name)")
         #if DEBUG
@@ -2208,6 +2639,16 @@ struct ImmersiveExperienceView: View {
     private func arrive(at index: Int) {
         state = .atStop(index)
         print("[Scenario] Arrived at stop \(index + 1)")
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if let flag = arguments.firstIndex(of:"--preview-end-loading"), arguments.indices.contains(flag+1), Int(arguments[flag+1]) == index {
+            Task { @MainActor in
+                try? await Task.sleep(for:.milliseconds(300))
+                print("[Scenario] Debug END while the stop is loading")
+                endControlTapped()
+            }
+        }
+        #endif
         actionTask?.cancel()
         actionTask = Task { @MainActor in
             do {
@@ -2219,7 +2660,8 @@ struct ImmersiveExperienceView: View {
                 guard steps.indices.contains(index) else { return }
                 setHighlight(step:index,on:true)
                 if steps[index].isCheckout {
-                    // Checkout: nothing new to pick — the basket glows instead.
+                    // Checkout: the items go from the cart onto the belt, then glow.
+                    try await moveItemsToBelt()
                     for tick in 0..<60 {
                         setAllHighlightStrength(sin(Float(tick)/Float(59)*Float.pi))
                         try await Task.sleep(for:.milliseconds(32))
@@ -2279,11 +2721,30 @@ struct ImmersiveExperienceView: View {
         let dt = Float(min(0.05,max(0.001,lastTick == 0 ? 0.016 : now-lastTick)))
         lastTick = now
         clockTime += dt
-        if case .walking(let leg) = state {
-            motion.step(dt)
+        var walkingLeg: Int?
+        if case .walking(let leg) = state { walkingLeg = leg }
+        if controlMode == .hands {
+            let handle = (cart.convert(position:cartHandleLocal - [cartHandleHalfWidth,0,0],to:nil),
+                          cart.convert(position:cartHandleLocal + [cartHandleHalfWidth,0,0],to:nil))
+            let forward = simd_normalize(rig.convert(direction:[0,0,-1],to:nil))
+            pushController.update(hands: handInput.latestHands(), handle: handle, forward: forward,
+                                  movementAllowed: walkingLeg != nil && !motion.isFinished, dt: dt, now: now)
+            updateCartHighlight(pushController.contact)
+        } else if cartHighlight.isEnabled {
+            updateCartHighlight(.none)
+        }
+        if let leg = walkingLeg {
+            motion.step(dt, viewerSpeedCommand: controlMode == .hands ? pushController.speed : nil)
+            if motion.viewerSpeed > 0.05 {
+                lastMovementTime = now
+                if controlMode == .hands && !hasPushedOnce { hasPushedOnce = true; print("[Scenario] First successful push") }
+            } else if controlMode == .hands && !offerAutoMove && now - lastMovementTime > SeatedLayout.autoMoveOfferSeconds {
+                offerAutoMove = true
+            }
             if motion.isFinished { arrive(at: leg) }
         }
         applyMotion()
+        spinCartWheels(dt)
         animateReplica(dt)
         updateFadeCover(motion.fadeOpacity)
         animateShoppers()
@@ -2342,45 +2803,81 @@ struct ImmersiveExperienceView: View {
         }
     }
 
-    /// The replica reaches to the shelf; the chosen items move into its trolley.
+    /// The replica reaches to the shelf, takes the chosen items, and they arc
+    /// from its hand into the participant's cart, where they stay.
     private func replicaPick(step: Int) async throws {
         for frame in 0...15 {
             rightArmReach = Float(frame)/15
             try await Task.sleep(for:.milliseconds(33))
         }
-        try await Task.sleep(for:.milliseconds(250))
         guard steps.indices.contains(step) else { return }
-        let selected = steps[step].choices.compactMap { choice -> (GroceryChoice, ModelEntity)? in
+        let selected = steps[step].choices.compactMap { choice -> (GroceryChoice, Entity)? in
             guard let product = products[choice.entityName] else { return nil }
             return (choice, product)
         }
-        var productsForBasket: [Entity] = []
+        var picked: [Entity] = []
         for (index, pair) in selected.enumerated() {
             let (choice, source) = pair
             collectedNames.insert(choice.entityName)
-            let grabbed = source.clone(recursive:true)
+            let item = source.clone(recursive:true)
+            item.name = "BasketProduct_\(step)_\(index)"
+            world.addChild(item)
+            item.setTransformMatrix(source.transformMatrix(relativeTo:world), relativeTo:world)
             source.move(to:Transform(scale:.init(repeating:0.001),rotation:source.orientation,translation:source.position),relativeTo:source.parent,duration:0.2,timingFunction:.easeIn)
-            grabbed.name = "BasketProduct_\(step)_\(index)"
-            if let model = grabbed.components[ModelComponent.self] { basketMaterials[grabbed.name] = model.materials }
-            world.addChild(grabbed)
-            grabbed.setPosition(source.position(relativeTo:world),relativeTo:world)
-            let slot = basket.children.count + index
-            let x = Float(slot % 3 - 1)*Float(0.12)
-            let z = Float(slot / 3 % 3)*Float(0.1)-Float(0.1)
-            let target = basket.convert(position:[x,0.03,z],to:world)
-            grabbed.move(to:Transform(scale:SIMD3<Float>(repeating:0.6),translation:target),relativeTo:world,duration:0.7+Double(index)*0.12,timingFunction:.easeInOut)
-            productsForBasket.append(grabbed)
+            item.move(to:Transform(scale:item.scale(relativeTo:world),rotation:item.orientation(relativeTo:world),translation:replicaHandPosition() + [Float(index)*0.06,0,0]),
+                      relativeTo:world,duration:0.45,timingFunction:.easeInOut)
+            picked.append(item)
         }
-        // Keep each clone in world space until its visible move has finished.
-        // Parenting it sooner cancels the animation before it reaches the basket.
-        try await Task.sleep(for:.milliseconds(950))
-        try Task.checkCancellation()
-        for grabbed in productsForBasket {
-            grabbed.setParent(basket,preservingWorldTransform:true)
-        }
-        for frame in 0...12 {
-            rightArmReach = 1 - Float(frame)/12
+        try await Task.sleep(for:.milliseconds(500))
+        for frame in 0...8 {
+            rightArmReach = 1 - Float(frame)/8 * 0.4
             try await Task.sleep(for:.milliseconds(33))
+        }
+        for item in picked {
+            try await arc(item, to: nextCartSlot(for: item), scale: cart.scale.x, duration: 0.9)
+            item.setParent(cartBasket, preservingWorldTransform:true)
+            collectedItems.append(item)
+        }
+        for frame in 0...10 {
+            rightArmReach = 0.6 * (1 - Float(frame)/10)
+            try await Task.sleep(for:.milliseconds(33))
+        }
+        rightArmReach = 0
+    }
+
+    /// Store-space point for the next item in the cart: a 3 × 2 grid on the
+    /// basket floor, stacking in layers, raised so the item's base sits on it.
+    private func nextCartSlot(for item: Entity) -> SIMD3<Float> {
+        let slot = collectedItems.count
+        let local = SIMD3<Float>(Float(slot % 3 - 1) * 0.13, Float(slot / 6) * 0.10, Float((slot / 3) % 2) * 0.12 - 0.06)
+        let lift = -item.visualBounds(relativeTo:item).min.y * cart.scale.x
+        return cartBasket.convert(position:local, to:world) + [0, lift, 0]
+    }
+
+    /// A short smooth arc in store space (the store is still while it runs).
+    private func arc(_ item: Entity, to target: SIMD3<Float>, scale finalScale: Float, height: Float = 0.35, duration: Double) async throws {
+        let start = item.position(relativeTo:world)
+        let startScale = item.scale(relativeTo:world).x
+        let frames = max(1, Int(duration / 0.016))
+        for frame in 1...frames {
+            let t = Float(frame) / Float(frames)
+            let eased = t * t * (3 - 2 * t)
+            item.setPosition(start + (target - start) * eased + [0, height * sin(.pi * t), 0], relativeTo:world)
+            item.setScale(SIMD3<Float>(repeating: startScale + (finalScale - startScale) * eased), relativeTo:world)
+            try await Task.sleep(for:.milliseconds(16))
+        }
+    }
+
+    /// Checkout: the replica unloads the cart onto the belt of the lane in front of it.
+    private func moveItemsToBelt() async throws {
+        let beltTop: Float = StoreAssets.shared.has(AssetCatalog.checkout) ? 0.95 : 0.97
+        for (index, item) in collectedItems.enumerated() {
+            rightArmReach = 0.7
+            item.setParent(world, preservingWorldTransform:true)
+            let lift = -item.visualBounds(relativeTo:item).min.y
+            try await arc(item, to: [0.55 + Float(index) * 0.14, beltTop + lift, -43.0], scale: 1, height: 0.3, duration: 0.6)
+            rightArmReach = 0
+            try await Task.sleep(for:.milliseconds(80))
         }
     }
 
@@ -2396,19 +2893,17 @@ struct ImmersiveExperienceView: View {
         }
     }
 
-    private func addOutline(to product: ModelEntity, name: String) {
+    private func addOutline(to product: Entity, name: String) {
         removeOutline(named: name)
-        // .clone() returns the base Entity type (not ModelEntity), so the
-        // material update goes through the ModelComponent directly rather
-        // than the ModelEntity-only `.model` convenience property.
-        let outline = product.clone(recursive:false)
+        let outline = product.clone(recursive:true)
         outline.name = name
-        outline.scale = SIMD3<Float>(repeating:1.08)
+        outline.scale = product.scale * 1.08
         var gold = Market.material(Market.gold, glow:0.4)
         gold.blending = .transparent(opacity:.init(floatLiteral:0.16))
-        if var model = outline.components[ModelComponent.self] {
+        forEachModel(in: outline) { part in
+            guard var model = part.components[ModelComponent.self] else { return }
             model.materials = Array(repeating: gold, count: model.materials.count)
-            outline.components[ModelComponent.self] = model
+            part.components[ModelComponent.self] = model
         }
         product.parent?.addChild(outline)
         outline.setPosition(product.position(relativeTo: product.parent), relativeTo: product.parent)
@@ -2422,15 +2917,20 @@ struct ImmersiveExperienceView: View {
     }
 
     private func setAllHighlightStrength(_ strength: Float) {
-        for entity in basket.children {
-            guard let original = basketMaterials[entity.name], var model = entity.components[ModelComponent.self] else { continue }
-            model.materials = original.map { material in
-                guard var pbr = material as? PhysicallyBasedMaterial else { return material }
-                pbr.emissiveColor = .init(color:Market.gold)
-                pbr.emissiveIntensity = strength * 0.35
-                return pbr
+        for item in collectedItems {
+            forEachModel(in: item) { part in
+                guard var model = part.components[ModelComponent.self] else { return }
+                let key = ObjectIdentifier(part)
+                let original = glowMaterials[key] ?? model.materials
+                glowMaterials[key] = original
+                model.materials = original.map { material in
+                    guard var pbr = material as? PhysicallyBasedMaterial, strength > 0 else { return material }
+                    pbr.emissiveColor = .init(color:Market.gold)
+                    pbr.emissiveIntensity = strength * 0.35
+                    return pbr
+                }
+                part.components.set(model)
             }
-            entity.components.set(model)
         }
     }
 
@@ -2446,6 +2946,7 @@ struct ImmersiveExperienceView: View {
         actionTask?.cancel(); generationTask?.cancel()
         world.stopAllAnimations(recursive:true)
         tracking.stop()
+        handInput.stop()
     }
 
     private func close(completed: Bool) {

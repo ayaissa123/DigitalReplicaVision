@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+import RealityKit
+import simd
 import ZIPFoundation
 @testable import DigitalReplicaVision
 
@@ -83,6 +85,81 @@ struct OverhaulRegressionTests {
         #expect(StorePathCheck.warnings(turnStyle: .smooth).isEmpty)
         #expect(StorePathCheck.warnings(turnStyle: .fade).isEmpty)
         #expect(StorePath.stops.map(\.name) == ["Fresh Produce", "Dairy & Health", "Pantry Snacks", "Drinks", "At the Checkout"])
+    }
+
+    private func hand(palm: SIMD3<Float>, closed: Bool) -> HandSample {
+        let wrist = palm + [0, 0, 0.05]
+        let thumb = palm + [0.03, 0.02, -0.04]
+        let index = closed ? thumb + [0.01, 0, 0] : palm + [0, 0.02, -0.12]
+        let middle = closed ? palm + [0, -0.02, -0.03] : palm + [0, 0.01, -0.13]
+        return HandSample(wrist: wrist, palm: palm, thumbTip: thumb, indexTip: index, middleTip: middle)
+    }
+
+    @Test func cartGripNeedsAClosedHandOnTheHandle() {
+        let handle = (SIMD3<Float>(-0.25, 0.7, -0.45), SIMD3<Float>(0.25, 0.7, -0.45))
+        let forward = SIMD3<Float>(0, 0, -1)
+        var controller = CartPushController()
+        controller.update(hands: [nil, hand(palm: [0.1, 0.72, -0.45], closed: false)], handle: handle, forward: forward, movementAllowed: true, dt: 1/60, now: 0)
+        #expect(controller.contact == .near)
+        controller.update(hands: [nil, hand(palm: [0.1, 0.72, -0.70], closed: true)], handle: handle, forward: forward, movementAllowed: true, dt: 1/60, now: 0)
+        #expect(controller.contact == .none)
+        controller.update(hands: [nil, hand(palm: [0.1, 0.72, -0.45], closed: true)], handle: handle, forward: forward, movementAllowed: true, dt: 1/60, now: 0)
+        #expect(controller.contact == .gripping)
+    }
+
+    @Test func pushingPastTheDeadZoneMovesSmoothlyAndShakesDoNot() {
+        let handle = (SIMD3<Float>(-0.25, 0.7, -0.45), SIMD3<Float>(0.25, 0.7, -0.45))
+        let forward = SIMD3<Float>(0, 0, -1)
+        var controller = CartPushController()
+        var now: TimeInterval = 0
+        func run(_ palmZ: Float, seconds: Float, allowed: Bool = true, closed: Bool = true) {
+            for _ in 0..<Int(seconds * 60) {
+                controller.update(hands: [hand(palm: [-0.1, 0.71, palmZ], closed: closed), nil], handle: handle, forward: forward, movementAllowed: allowed, dt: 1/60, now: now)
+                now += 1/60
+            }
+        }
+        run(-0.45, seconds: 0.5)
+        run(-0.48, seconds: 1)                         // 3 cm wobble: inside the dead-zone
+        #expect(controller.speed == 0)
+        run(-0.62, seconds: 0.2)                       // pushed 17 cm
+        #expect(controller.speed > 0 && controller.speed < SeatedLayout.maxPushSpeed)   // ramps up, no jump
+        run(-0.62, seconds: 2)                         // keeps holding forward: keeps moving
+        #expect(abs(controller.speed - SeatedLayout.maxPushSpeed) < 0.01)
+        run(-0.62, seconds: 2, allowed: false)         // at a stop: pushing does nothing
+        #expect(controller.speed == 0)
+        run(-0.62, seconds: 2)
+        run(-0.62, seconds: 0.1, closed: false)        // letting go slows, doesn't snap
+        #expect(controller.speed > 0)
+        run(-0.62, seconds: 2, closed: false)
+        #expect(controller.speed == 0)
+        controller.release(until: now + 0.6)           // a button press pauses gripping
+        run(-0.45, seconds: 0.3)
+        #expect(controller.contact == .none)
+    }
+
+    @Test func replicaWaitsWhenTheParticipantStopsPushing() {
+        var motion = GroceryTripMotion(turnStyle: .smooth)
+        motion.begin(StorePath.stops[1])
+        var waited = false
+        for _ in 0..<(30 * 20) {
+            motion.step(1 / 30, viewerSpeedCommand: 0)
+            if motion.replicaIsWaiting { waited = true }
+            // It may run slightly past the limit only while walking its free first metre.
+            #expect(simd_distance(motion.replica.position, motion.viewer.position) <= SeatedLayout.replicaLeadMaximum + 0.25)
+        }
+        #expect(waited)
+        #expect(!motion.replicaArrived)
+    }
+
+    @Test func loadedModelsAreFittedToSizeAndStandOnTheFloor() {
+        // A 50 cm-tall box authored off-centre and floating, as a converted asset might be.
+        let source = ModelEntity(mesh: .generateBox(size: [30, 50, 20]))
+        source.position = [120, 35, -40]
+        let fitted = StoreAssets.normalised(source, spec: AssetSpec(file: "Test", fit: .height(0.4)))
+        let bounds = fitted.visualBounds(relativeTo: fitted)
+        #expect(abs(bounds.extents.y - 0.4) < 0.001)
+        #expect(abs(bounds.min.y) < 0.001)
+        #expect(abs(bounds.center.x) < 0.001 && abs(bounds.center.z) < 0.001)
     }
 
     @Test func viewTurnsNoFasterThanThirtyDegreesPerSecond() {

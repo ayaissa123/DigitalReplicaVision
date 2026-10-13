@@ -1,0 +1,209 @@
+//
+//  StoreAssets.swift
+//  DigitalReplicaVision
+//
+//  Optional realistic models for the supermarket. Every model is looked up by
+//  file name in RealityKitContent.rkassets/Store/ (see ASSETS_GUIDE.md). A
+//  missing file is not an error: the store keeps today's simple-shape version
+//  of that object and the console prints "[Assets] … missing — using
+//  placeholder", so assets can be added one at a time.
+//
+//  Each model is loaded once, turned the right way up, scaled to its real-world
+//  size from its measured bounds and moved so its base sits on y = 0. The store
+//  then places clones of that prepared copy.
+//
+//  Debug launch argument: `--preview-asset-test` places the test crate in
+//  Store/Debug/ next to the start of the store, to check scaling and facing.
+//
+
+import Foundation
+import RealityKit
+import RealityKitContent
+
+/// Which measurement a model is scaled to match.
+nonisolated enum AssetFit: Sendable, Equatable {
+    case height(Float)
+    case length(Float)
+    case longestSide(Float)
+}
+
+nonisolated struct AssetSpec: Sendable, Hashable {
+    /// File name without extension, inside RealityKitContent.rkassets/Store/.
+    let file: String
+    let fit: AssetFit
+    /// Degrees about the up axis, so the model's front (or the cart's handle side) faces +Z.
+    var yawFix: Float = 0
+    /// True for models authored Z-up (they load lying on their back).
+    var zUp: Bool = false
+
+    static func == (lhs: AssetSpec, rhs: AssetSpec) -> Bool { lhs.file == rhs.file }
+    func hash(into hasher: inout Hasher) { hasher.combine(file) }
+}
+
+/// Every model, size and rotation fix in one place. Tune here, not in the scene code.
+nonisolated enum AssetCatalog {
+    static let folder = "Store"
+
+    // a) The participant's cart.
+    static let cart = AssetSpec(file: "Cart", fit: .height(1.0))
+    /// Where the handle bar's centre is on the fitted cart model (metres, base centre = origin).
+    static let cartHandle = SIMD3<Float>(0, 1.0, 0.42)
+    static let cartHandleHalfWidth: Float = 0.25
+    /// Centre of the basket floor on the fitted cart model, where picked items land.
+    static let cartBasketFloor = SIMD3<Float>(0, 0.55, -0.05)
+
+    // b) Products. Index = shelf slot type: 0 tall bottle, 1 large box, 2 can/jar, 3 small box/bag.
+    static let slotHeights: [Float] = [0.22, 0.15, 0.12, 0.10]
+    static let productsByAisle: [String: [AssetSpec]] = {
+        func four(_ names: [String]) -> [AssetSpec] {
+            names.enumerated().map { AssetSpec(file: $0.element, fit: .height(slotHeights[$0.offset])) }
+        }
+        return [
+            "Snacks": four(["Product_SnackBag", "Product_CrackerBox", "Product_NutsJar", "Product_ChipsBag"]),
+            "Beverages": four(["Product_WaterBottle", "Product_JuiceCarton", "Product_SodaCan", "Product_TeaBox"]),
+            "BeveragesR": four(["Product_WaterBottle", "Product_JuiceCarton", "Product_SodaCan", "Product_TeaBox"]),
+            "Bakery": four(["Product_BreadLoaf", "Product_OatsBox", "Product_RollsBag", "Product_CrackerBox"]),
+            "Frozen": four(["Product_SmoothieBottle", "Product_PizzaBox", "Product_IceCreamTub", "Product_PeasBag"]),
+            "Household": four(["Product_DetergentBottle", "Product_LaundryBox", "Product_SprayBottle", "Product_SpongePack"]),
+            "PersonalCare": four(["Product_ShampooBottle", "Product_TissueBox", "Product_Deodorant", "Product_Toothpaste"]),
+            "Health": four(["Product_VitaminBottle", "Product_FirstAidBox", "Product_Sunscreen", "Product_Plasters"]),
+            "Pantry": four(["Product_CerealBox", "Product_PastaBag", "Product_SauceJar", "Product_RiceBag"]),
+        ]
+    }()
+    static let milk = AssetSpec(file: "Product_MilkCarton", fit: .height(0.22))
+    static let yoghurt = AssetSpec(file: "Product_Yoghurt", fit: .height(0.09))
+    static let cheese = AssetSpec(file: "Product_Cheese", fit: .height(0.05))
+    static let apple = AssetSpec(file: "Fruit_Apple", fit: .height(0.08))
+    static let orange = AssetSpec(file: "Fruit_Orange", fit: .height(0.08))
+    static let banana = AssetSpec(file: "Fruit_Banana", fit: .longestSide(0.20))
+    static let tomato = AssetSpec(file: "Veg_Tomato", fit: .height(0.06))
+    static let broccoli = AssetSpec(file: "Veg_Broccoli", fit: .height(0.14))
+    static let lettuce = AssetSpec(file: "Veg_Lettuce", fit: .height(0.15))
+    static let crate = AssetSpec(file: "Produce_Crate", fit: .height(0.25))
+
+    // c) Fittings. Products on a model shelf sit at these heights (match the model).
+    static let shelf = AssetSpec(file: "Shelf_Gondola", fit: .height(2.2))
+    static let shelfBoardHeights: [Float] = [0.25, 0.65, 1.05, 1.45, 1.85]
+    static let fridge = AssetSpec(file: "Fridge_Upright", fit: .height(2.0))
+    static let checkout = AssetSpec(file: "CheckoutCounter", fit: .height(0.95))
+    static let ceilingLight = AssetSpec(file: "CeilingLight", fit: .longestSide(1.2))
+    static let basket = AssetSpec(file: "Basket", fit: .height(0.25))
+
+    // d) People and their animations (Mixamo; see the guide).
+    static let replica = AssetSpec(file: "Character_Replica", fit: .height(1.70))
+    static let shoppers = ["Character_Shopper_A", "Character_Shopper_B", "Character_Shopper_C"].map { AssetSpec(file: $0, fit: .height(1.72)) }
+    static let cashier = AssetSpec(file: "Character_Cashier", fit: .height(1.70))
+    static let walkAnimation = "Anim_Walk"
+    static let idleAnimation = "Anim_Idle"
+    static let reachAnimation = "Anim_Reach"
+
+    // e) Lighting and surface images.
+    static let environment = "StoreLighting"
+    static let floorTexture = "Floor_Tile"
+    static let wallTexture = "Wall_Paint"
+    static let ceilingTexture = "Ceiling_Panel"
+
+    /// Debug-only test model (a crate authored in centimetres, off-centre).
+    static let testAsset = AssetSpec(file: "Debug/TestAsset_Crate", fit: .height(0.4))
+
+    static var allModels: [AssetSpec] {
+        var specs: [AssetSpec] = [cart, milk, yoghurt, cheese, apple, orange, banana, tomato, broccoli, lettuce, crate,
+                                  shelf, fridge, checkout, ceilingLight, basket, replica, cashier] + shoppers
+        for list in productsByAisle.values { specs += list }
+        var seen = Set<String>()
+        return specs.filter { seen.insert($0.file).inserted }
+    }
+}
+
+/// Loads the optional models once, before the immersive space opens.
+@MainActor
+final class StoreAssets {
+    static let shared = StoreAssets()
+
+    private(set) var isLoaded = false
+    private(set) var loadSeconds: Double = 0
+    private var prototypes: [String: Entity] = [:]
+    private(set) var animations: [String: AnimationResource] = [:]
+    private(set) var environment: EnvironmentResource?
+    private(set) var textures: [String: TextureResource] = [:]
+
+    var loadedCount: Int { prototypes.count }
+
+    func preload() async {
+        guard !isLoaded else { return }
+        let start = Date()
+        var missing: [String] = []
+        var specs = AssetCatalog.allModels
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-asset-test") { specs.append(AssetCatalog.testAsset) }
+        #endif
+        for spec in specs {
+            guard let source = await Self.load("\(AssetCatalog.folder)/\(spec.file)") else { missing.append(spec.file); continue }
+            let prepared = Self.normalised(source, spec: spec)
+            prototypes[spec.file] = prepared
+            let size = prepared.visualBounds(relativeTo: prepared).extents
+            print(String(format: "[Assets] %@/%@ loaded (%.2f × %.2f × %.2f m after fitting)", AssetCatalog.folder, spec.file, size.x, size.y, size.z))
+        }
+        for name in [AssetCatalog.walkAnimation, AssetCatalog.idleAnimation, AssetCatalog.reachAnimation] {
+            if let animation = await Self.load("\(AssetCatalog.folder)/\(name)")?.availableAnimations.first {
+                animations[name] = animation
+            } else {
+                missing.append(name)
+            }
+        }
+        environment = try? await EnvironmentResource(named: "\(AssetCatalog.folder)/\(AssetCatalog.environment)", in: realityKitContentBundle)
+        if environment == nil { missing.append(AssetCatalog.environment) }
+        for name in [AssetCatalog.floorTexture, AssetCatalog.wallTexture, AssetCatalog.ceilingTexture] {
+            if let texture = try? await TextureResource(named: "\(AssetCatalog.folder)/\(name)", in: realityKitContentBundle) {
+                textures[name] = texture
+            } else {
+                missing.append(name)
+            }
+        }
+        for name in missing { print("[Assets] \(AssetCatalog.folder)/\(name) missing — using placeholder") }
+        loadSeconds = Date().timeIntervalSince(start)
+        print(String(format: "[Assets] %d models, %d animations loaded in %.2f s", prototypes.count, animations.count, loadSeconds))
+        isLoaded = true
+    }
+
+    func has(_ spec: AssetSpec) -> Bool { prototypes[spec.file] != nil }
+
+    /// A fresh copy (sharing meshes and materials) of a prepared model, or nil
+    /// when the file is missing and the placeholder should be built instead.
+    func instance(_ spec: AssetSpec, named name: String? = nil) -> Entity? {
+        guard let prototype = prototypes[spec.file] else { return nil }
+        let copy = prototype.clone(recursive: true)
+        copy.name = name ?? spec.file
+        return copy
+    }
+
+    private static func load(_ path: String) async -> Entity? {
+        try? await Entity(named: path, in: realityKitContentBundle)
+    }
+
+    /// Wraps a loaded model so that its base centre is the origin, its front
+    /// faces +Z, and it has the catalogue's real-world size.
+    static func normalised(_ source: Entity, spec: AssetSpec) -> Entity {
+        let pivot = Entity()
+        pivot.name = spec.file
+        let holder = Entity()
+        holder.name = "\(spec.file)_Model"
+        holder.addChild(source)
+        var rotation = simd_quatf(angle: degrees(spec.yawFix), axis: [0,1,0])
+        if spec.zUp { rotation = rotation * simd_quatf(angle: -.pi / 2, axis: [1,0,0]) }
+        holder.orientation = rotation
+        pivot.addChild(holder)
+        let size = holder.visualBounds(relativeTo: pivot).extents
+        let measured: Float
+        let target: Float
+        switch spec.fit {
+        case .height(let value): measured = size.y; target = value
+        case .length(let value): measured = size.z; target = value
+        case .longestSide(let value): measured = max(size.x, size.y, size.z); target = value
+        }
+        holder.scale = SIMD3<Float>(repeating: target / max(measured, 0.0001))
+        let fitted = holder.visualBounds(relativeTo: pivot)
+        holder.position -= SIMD3<Float>(fitted.center.x, fitted.min.y, fitted.center.z)
+        return pivot
+    }
+}

@@ -21,6 +21,8 @@ struct DigitalReplicaVisionApp: App {
                 .environmentObject(appState)
         }
         .immersionStyle(selection: .constant(.full), in: .full)
+        // The participant sees their own hands, and uses them to push the cart.
+        .upperLimbVisibility(.visible)
     }
 }
 
@@ -65,6 +67,7 @@ private struct ScenarioPreviewLauncher: ViewModifier {
                 appState.hasCompletedPreSurvey = true
                 appState.activeTab = .scenarios
             }
+            await StoreAssets.shared.preload()
             let result = await openImmersiveSpace(id:"PersonaSpace")
             if case .opened = result { dismissWindow(id:"main") }
         }
