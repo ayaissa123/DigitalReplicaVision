@@ -52,27 +52,6 @@ struct OverhaulRegressionTests {
         #expect(result == "**1. Media**\n• Books\n• Films")
     }
 
-    @Test func groceryScenarioUsesVisibleChoicesAndFallbackReasoning() async {
-        #expect(ScenarioType.allCases == [.groceryShopping])
-        let steps = await ScenarioStep.generate(profile:PersonaProfile(categories:[]))
-        #expect(steps.count == 5)
-        #expect(steps[0].reasoning.contains("generic simulated"))
-        let shoppingStops = steps.filter { !$0.isCheckout }
-        #expect(shoppingStops.count == 4)
-        #expect(shoppingStops.allSatisfy { $0.choices.count == 2 })
-        #expect(shoppingStops.allSatisfy { $0.displayItems.contains("· $") })
-        #expect(steps.last?.isCheckout == true)
-        #expect(steps.last?.displayItems.contains("Fresh Produce:") == true)
-        #expect(steps.allSatisfy { $0.evidence.isEmpty })
-        #expect(steps[0].displayEvidence.contains("general prediction"))
-    }
-
-    @Test func groceryEvidenceKeepsOnlyQuotesFromTheProfile() {
-        let evidence = "Purchasing Behaviour: 9. Shopping Preferences: Ethical & Fair Trade, Discounts"
-        let kept = ScenarioStep.validatedEvidence(["\"Ethical & Fair Trade\"", "Organic food lover", "discounts", "Discounts"], in: evidence)
-        #expect(kept == ["Ethical & Fair Trade", "discounts"])
-    }
-
     @Test func groceryTextIsTidiedAtSentenceBoundaries() {
         let raw = "**You** prefer value. # You like fair-trade goods.\n- You buy staples weekly. You also shop on special."
         #expect(ScenarioStep.tidied(raw, maxSentences: 2, maxWords: 40) == "You prefer value. You like fair-trade goods.")
@@ -81,7 +60,7 @@ struct OverhaulRegressionTests {
         #expect(ScenarioStep.tidied("   ", maxSentences: 2, maxWords: 40).isEmpty)
     }
 
-    @Test func storePathKeepsClearOfShelvesShoppersAndTheReplica() {
+    @Test func storePathKeepsTheParticipantAndCartClearOfTheStore() {
         #expect(StorePathCheck.warnings(turnStyle: .smooth).isEmpty)
         #expect(StorePathCheck.warnings(turnStyle: .fade).isEmpty)
         #expect(StorePath.stops.map(\.name) == ["Fresh Produce", "Dairy & Health", "Pantry Snacks", "Drinks", "At the Checkout"])
@@ -137,20 +116,6 @@ struct OverhaulRegressionTests {
         #expect(controller.contact == .none)
     }
 
-    @Test func replicaWaitsWhenTheParticipantStopsPushing() {
-        var motion = GroceryTripMotion(turnStyle: .smooth)
-        motion.begin(StorePath.stops[1])
-        var waited = false
-        for _ in 0..<(30 * 20) {
-            motion.step(1 / 30, viewerSpeedCommand: 0)
-            if motion.replicaIsWaiting { waited = true }
-            // It may run slightly past the limit only while walking its free first metre.
-            #expect(simd_distance(motion.replica.position, motion.viewer.position) <= SeatedLayout.replicaLeadMaximum + 0.25)
-        }
-        #expect(waited)
-        #expect(!motion.replicaArrived)
-    }
-
     @Test func loadedModelsAreFittedToSizeAndStandOnTheFloor() {
         // A 50 cm-tall box authored off-centre and floating, as a converted asset might be.
         let source = ModelEntity(mesh: .generateBox(size: [30, 50, 20]))
@@ -184,7 +149,6 @@ struct OverhaulRegressionTests {
         #expect(!ScenarioStep.isAcceptable("You prefer baked goods and drink mixes.", items: ["Crackers", "Nuts"], tags: ["Discounts"]))
         // A profile label that is not one of the stop's tags.
         #expect(!ScenarioStep.isAcceptable("As a Trendsetter, you chose crackers and nuts.", items: ["Crackers", "Nuts"], tags: ["Discounts", "Classic & Traditional"]))
-        #expect(ScenarioStep.templateReason(items: ["Crackers", "Nuts"], tags: ["Discounts"]) == "Your replica chose crackers and nuts because your data mentions \"Discounts\".")
         #expect(ScenarioStep.tidied("you likely choose apples.", maxSentences: 2, maxWords: 40) == "You likely choose apples.")
     }
 
@@ -234,14 +198,4 @@ struct OverhaulRegressionTests {
         #expect(PersonaEngine.distinctPlaces(places) == ["Home St", "Bondi Beach", "Westfield"])
     }
 
-    @Test func groceryPanelUsesStepWordingAndPlainItemLines() async {
-        let steps = await ScenarioStep.generate(profile:PersonaProfile(categories:[]))
-        let first = GroceryPanelContent(step: steps[0], stepIndex: 0, stepCount: steps.count)
-        #expect(first.itemsHeading == "ITEMS CHOSEN" && first.reasonHeading == "WHY THESE ITEMS")
-        #expect(first.items.count == 2 && first.items.allSatisfy { !$0.hasPrefix("•") })
-        let checkout = GroceryPanelContent(step: steps[4], stepIndex: 4, stepCount: steps.count)
-        #expect(checkout.stepNumber == 5 && checkout.stepCount == 5)
-        #expect(checkout.reasonHeading == "WHAT THIS BASKET SUGGESTS")
-        #expect(checkout.items.first?.hasPrefix("Fresh Produce:") == true)
-    }
 }

@@ -231,6 +231,40 @@ struct ParticipantData { // This is the inbox for everything the participant upl
 
 }
 
+/// Text sizes offered on the "Reading comfort" screen and by A−/A+.
+enum ReadingTextSize: Int, CaseIterable, Identifiable {
+    case standard, large, extraLarge, largest
+
+    var id: Int { rawValue }
+    /// Scale applied to every text size on the immersive panels.
+    var scale: CGFloat { [1.0, 1.25, 1.5, 1.75][rawValue] }
+    var label: String { ["Standard", "Large", "Extra Large", "Largest"][rawValue] }
+    var logName: String { ["Standard", "Large", "ExtraLarge", "Largest"][rawValue] }
+    var percent: String { ["100%", "125%", "150%", "175%"][rawValue] }
+    /// The matching Dynamic Type size for the window screens.
+    var dynamicTypeSize: DynamicTypeSize { [.large, .xxLarge, .xxxLarge, .accessibility2][rawValue] }
+    var smaller: ReadingTextSize? { ReadingTextSize(rawValue: rawValue - 1) }
+    var larger: ReadingTextSize? { ReadingTextSize(rawValue: rawValue + 1) }
+
+    /// Starts from the device's own Larger Text setting when that is already bigger.
+    static func starting(from system: DynamicTypeSize) -> ReadingTextSize {
+        if system >= .accessibility2 { return .largest }
+        if system >= .accessibility1 { return .extraLarge }
+        if system >= .xxLarge { return .large }
+        return .standard
+    }
+}
+
+/// Window screens use the chosen size too (never smaller than the system setting).
+struct ReadingSizeModifier: ViewModifier {
+    @EnvironmentObject var appState: AppState
+    @Environment(\.dynamicTypeSize) private var system
+
+    func body(content: Content) -> some View {
+        content.dynamicTypeSize(max(system, appState.readingTextSize.dynamicTypeSize))
+    }
+}
+
 // Identifies each tab so DeleteView can send the app back to Home after wiping data.
 enum AppTab: Hashable {
     case home, upload, profile, scenarios, delete
@@ -262,6 +296,14 @@ class AppState: ObservableObject {
     @Published var hasCompletedScenario = false
     @Published var hasCompletedPreSurvey = false
     @Published var hasCompletedPostSurvey = false
+
+    /// Reading comfort for this session only (people who took off their
+    /// glasses can pick a larger size). Delete Data resets it to Standard.
+    @Published var readingTextSize: ReadingTextSize = .standard {
+        didSet { if readingTextSize != oldValue { print("[Reading] textSize=\(readingTextSize.logName)") } }
+    }
+    /// Whether the participant has seen the "Reading comfort" screen this session.
+    @Published var hasChosenReadingSize = false
 
     @Published var isLoading = false
     @Published var loadingMessage: String = ""
@@ -298,6 +340,8 @@ class AppState: ObservableObject {
         hasCompletedPreSurvey = false
         hasCompletedPostSurvey = false
         errorMessage = nil
+        readingTextSize = .standard
+        hasChosenReadingSize = false
 
         // Each line here sets one property back to its initial state. participantData gets a fresh empty ParticipantData object. persona becomes nil again. All the true/false flags go back to false.
         // This is essentially hitting the factory reset button on all the data while the app keeps running.

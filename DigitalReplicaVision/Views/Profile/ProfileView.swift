@@ -33,6 +33,8 @@ struct ProfileView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.white)
         }
+        // The participant's chosen reading size (or the system's, if larger).
+        .modifier(ReadingSizeModifier())
     }
 
     // MARK: - Sidebar

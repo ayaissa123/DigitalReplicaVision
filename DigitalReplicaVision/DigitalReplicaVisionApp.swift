@@ -55,11 +55,24 @@ private struct ScenarioPreviewLauncher: ViewModifier {
                 appState.selectedProfileCategory = appState.persona?.categories.first { $0.title == arguments[index+1] }
                 return
             }
+            if arguments.contains("--preview-reading-comfort") {
+                launched = true
+                appState.persona = PreviewParticipant.budgetProfile
+                appState.hasGeneratedProfile = true
+                appState.hasCompletedPreSurvey = true
+                appState.activeTab = .scenarios
+                return
+            }
             guard let index = arguments.firstIndex(of:"--preview-scenario"), index+1 < arguments.count else { return }
             guard arguments[index+1] == "grocery" else { return }
             launched = true
             appState.selectedScenario = .groceryShopping
             appState.persona = PersonaProfile(categories:[])
+            // `--preview-participant budget` loads fake test data (debug builds only).
+            if arguments.contains("--preview-participant") {
+                appState.participantData = PreviewParticipant.budgetData
+                appState.persona = PreviewParticipant.budgetProfile
+            }
             // `--preview-flow` also marks the steps before the scenario as done,
             // so finishing or ending it returns to the post-survey.
             if arguments.contains("--preview-flow") {
@@ -71,6 +84,24 @@ private struct ScenarioPreviewLauncher: ViewModifier {
             let result = await openImmersiveSpace(id:"PersonaSpace")
             if case .opened = result { dismissWindow(id:"main") }
         }
+    }
+}
+/// Fake participant for simulator previews (test data only, debug builds only).
+enum PreviewParticipant {
+    static var budgetData: ParticipantData {
+        var data = ParticipantData()
+        data.googleSearches = ["aldi specials this week", "woolworths catalogue", "cheap dinner ideas for family",
+                               "coles half price specials", "budget meal plan", "bulk rice price", "uts timetable"]
+        data.mapsLocations = ["Aldi Arncliffe", "Aldi Arncliffe", "Coles Rockdale"]
+        data.youtubeWatched = ["Watched cheap meals under $5"]
+        data.facebookAdPreferences = ["Discount stores", "Coupons"]
+        return data
+    }
+    static var budgetProfile: PersonaProfile {
+        PersonaProfile(categories: [
+            ProfileCategory(title: "Purchasing Behaviour", content: "**8. Shopping Habits and Behaviours in order of likelihood:**\n• Targeted Purchasers\n\n**9. Shopping Preferences in order of likelihood:**\n• Discounts\n• Bargains & Sales"),
+            ProfileCategory(title: "Economic Categories", content: "**1. Economic categories**\n• Spending/Saving Habits: Price Conscious\n• Income Level: Low"),
+        ])
     }
 }
 #endif
