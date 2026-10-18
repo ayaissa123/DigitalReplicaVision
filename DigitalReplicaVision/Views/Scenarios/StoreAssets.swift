@@ -75,6 +75,7 @@ nonisolated enum AssetCatalog {
     static let cheese = AssetSpec(file: "Product_Cheese", fit: .height(0.05))
     static let apple = AssetSpec(file: "Fruit_Apple", fit: .height(0.08))
     static let orange = AssetSpec(file: "Fruit_Orange", fit: .height(0.08))
+    static let peach = AssetSpec(file: "Fruit_Peach", fit: .height(0.07))
     static let banana = AssetSpec(file: "Fruit_Banana", fit: .longestSide(0.20))
     static let tomato = AssetSpec(file: "Veg_Tomato", fit: .height(0.06))
     static let broccoli = AssetSpec(file: "Veg_Broccoli", fit: .height(0.14))
@@ -88,6 +89,10 @@ nonisolated enum AssetCatalog {
     static let checkout = AssetSpec(file: "CheckoutCounter", fit: .height(0.95))
     static let ceilingLight = AssetSpec(file: "CeilingLight", fit: .longestSide(1.2))
     static let basket = AssetSpec(file: "Basket", fit: .height(0.25))
+    static let produceStand = AssetSpec(file: "Display_ProduceStand", fit: .height(1.14))
+    static let tieredStand = AssetSpec(file: "Display_Pallet", fit: .height(0.69))
+    static let stockBox = AssetSpec(file: "Box_ShopLarge", fit: .height(0.24))
+    static let register = AssetSpec(file: "Checkout_Register", fit: .height(0.40))
 
     // d) People and their animations (Mixamo; see the guide).
     static let replica = AssetSpec(file: "Character_Replica", fit: .height(1.70))
@@ -107,8 +112,9 @@ nonisolated enum AssetCatalog {
     static let testAsset = AssetSpec(file: "Debug/TestAsset_Crate", fit: .height(0.4))
 
     static var allModels: [AssetSpec] {
-        var specs: [AssetSpec] = [cart, milk, yoghurt, cheese, apple, orange, banana, tomato, broccoli, lettuce, crate,
-                                  shelf, fridge, checkout, ceilingLight, basket, replica, cashier] + shoppers
+        var specs: [AssetSpec] = [cart, milk, yoghurt, cheese, apple, orange, peach, banana, tomato, broccoli, lettuce, crate,
+                                  shelf, fridge, checkout, ceilingLight, basket, produceStand, tieredStand, stockBox, register,
+                                  replica, cashier] + shoppers
         for list in productsByAisle.values { specs += list }
         var seen = Set<String>()
         return specs.filter { seen.insert($0.file).inserted }

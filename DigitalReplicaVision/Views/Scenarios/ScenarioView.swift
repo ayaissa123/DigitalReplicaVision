@@ -978,6 +978,9 @@ enum StorePath {
     static let obstacles: [FloorObstacle] = {
         var list = [
             FloorObstacle(name: "Produce table", minX: -2.65, maxX: -0.75, minZ: -8.2, maxZ: -4.8),
+            FloorObstacle(name: "Peach stand", minX: 1.99, maxX: 3.01, minZ: -3.01, maxZ: -1.99),
+            FloorObstacle(name: "Produce stand", minX: 2.95, maxX: 3.45, minZ: -7.97, maxZ: -5.03),
+            FloorObstacle(name: "Stock boxes", minX: 2.93, maxX: 3.47, minZ: -9.92, maxZ: -8.18),
             FloorObstacle(name: "Bakery shelf", minX: -2.13, maxX: -1.57, minZ: -11.22, maxZ: -9.78),
             FloorObstacle(name: "Dairy fridge", minX: -2.8, maxX: -0.9, minZ: -14.75, maxZ: -14.25),
             FloorObstacle(name: "Dairy divider (front)", minX: -1.9, maxX: -1.8, minZ: -13.7, maxZ: -13.1),
@@ -2063,6 +2066,38 @@ struct ImmersiveExperienceView: View {
              at:[-1.7,1.06,z-1.85], baseOffset:0.022, color:bananaColor)
 
         for child in world.children where !previous.contains(child.id) { child.position.x -= 0.65 }
+
+        // Right-hand side: produce stand, stock boxes and a peach stand (clear of the path; see StorePath.obstacles).
+        if let stand = assets.instance(AssetCatalog.produceStand, named:"ProduceStand") {
+            stand.position = [3.2, 0, z]
+            addGroundingShadow(to: stand); world.addChild(stand)
+        }
+        for (index, spot) in [SIMD3<Float>(3.2, 0, -8.6), [3.2, 0, -9.5], [3.2, 0.24, -8.6]].enumerated() {
+            guard let box = assets.instance(AssetCatalog.stockBox, named:"StockBox_\(index)") else { break }
+            box.position = spot
+            if spot.y == 0 { addGroundingShadow(to: box) }
+            world.addChild(box)
+        }
+        if let stand = assets.instance(AssetCatalog.tieredStand, named:"PeachStand") {
+            let centre = SIMD3<Float>(2.5, 0, -2.5)
+            stand.position = centre
+            addGroundingShadow(to: stand); world.addChild(stand)
+            if assets.has(AssetCatalog.peach) {
+                let peaches = Entity(); peaches.name = "PeachDisplay"
+                // Tier tops measured from the stand model: height, ring radius, number of peaches.
+                let tiers: [(height: Float, radius: Float, count: Int)] = [(0.268, 0.42, 14), (0.495, 0.24, 8), (0.687, 0, 1)]
+                for tier in tiers {
+                    for index in 0..<tier.count {
+                        let angle = Float(index) / Float(tier.count) * 2 * .pi
+                        let peach = assets.instance(AssetCatalog.peach)!
+                        peach.position = centre + [tier.radius * cos(angle), tier.height, tier.radius * sin(angle)]
+                        peach.orientation = simd_quatf(angle:.pi * jitter(index &* 7 &+ tier.count), axis:[0,1,0])
+                        peaches.addChild(peach)
+                    }
+                }
+                world.addChild(peaches)
+            }
+        }
         try buildAisleSign("FRESH PRODUCE", x:0, z:z)
     }
 
@@ -2280,7 +2315,13 @@ struct ImmersiveExperienceView: View {
         for index in 0..<4 where !assets.has(AssetCatalog.checkout) {
             let x = Float(-2.4) + Float(index)*Float(1.8)
             // Terminals at the lane's left end: the centre lane's sat behind the END/FINISH buttons.
-            world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x-0.65,1.02,z+0.15],.darkGray))
+            // Other lanes get a cash register; the participant's lane (1) keeps the small terminal so the belt stays visible.
+            if index != 1, let register = assets.instance(AssetCatalog.register, named:"Register_\(index)") {
+                register.position = [x-0.65, 0.95, z+0.1]
+                world.addChild(register)
+            } else {
+                world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x-0.65,1.02,z+0.15],.darkGray))
+            }
         }
         var kiosks = StoreMesh()
         for index in 0..<2 {

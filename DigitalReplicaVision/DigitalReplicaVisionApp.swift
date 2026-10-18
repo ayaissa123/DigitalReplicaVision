@@ -55,6 +55,31 @@ private struct ScenarioPreviewLauncher: ViewModifier {
                 appState.selectedProfileCategory = appState.persona?.categories.first { $0.title == arguments[index+1] }
                 return
             }
+            // `--preview-tab home|upload|profile|experience|delete|pre-survey|post-survey`
+            // opens that screen with the fake budget participant (for screenshots).
+            if let index = arguments.firstIndex(of:"--preview-tab"), index+1 < arguments.count {
+                launched = true
+                appState.participantData = PreviewParticipant.budgetData
+                appState.persona = PreviewParticipant.budgetProfile
+                appState.hasGeneratedProfile = true
+                switch arguments[index+1] {
+                case "home": appState.activeTab = .home
+                case "upload": appState.activeTab = .upload
+                case "profile":
+                    appState.activeTab = .profile
+                    appState.selectedProfileCategory = appState.persona?.categories.first
+                case "delete": appState.activeTab = .delete
+                case "pre-survey": appState.activeTab = .scenarios
+                case "post-survey":
+                    appState.hasCompletedPreSurvey = true
+                    appState.hasCompletedScenario = true
+                    appState.activeTab = .scenarios
+                default:
+                    appState.hasCompletedPreSurvey = true
+                    appState.activeTab = .scenarios
+                }
+                return
+            }
             if arguments.contains("--preview-reading-comfort") {
                 launched = true
                 appState.persona = PreviewParticipant.budgetProfile
