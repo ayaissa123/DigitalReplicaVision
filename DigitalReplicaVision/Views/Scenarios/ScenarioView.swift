@@ -982,7 +982,7 @@ enum StorePath {
             FloorObstacle(name: "Produce stand", minX: 2.95, maxX: 3.45, minZ: -7.97, maxZ: -5.03),
             FloorObstacle(name: "Stock boxes", minX: 2.93, maxX: 3.47, minZ: -9.92, maxZ: -8.18),
             FloorObstacle(name: "Bakery shelf", minX: -2.13, maxX: -1.57, minZ: -11.22, maxZ: -9.78),
-            FloorObstacle(name: "Dairy fridge", minX: -2.8, maxX: -0.9, minZ: -14.75, maxZ: -14.25),
+            FloorObstacle(name: "Dairy fridge", minX: -2.85, maxX: -0.85, minZ: -15.16, maxZ: -14.25),
             FloorObstacle(name: "Dairy divider (front)", minX: -1.9, maxX: -1.8, minZ: -13.7, maxZ: -13.1),
             FloorObstacle(name: "Dairy divider (back)", minX: -1.9, maxX: -1.8, minZ: -15.9, maxZ: -15.3),
             FloorObstacle(name: "Frozen shelf", minX: 1.57, maxX: 2.13, minZ: -19.22, maxZ: -17.78),
@@ -1667,6 +1667,7 @@ struct ImmersiveExperienceView: View {
                 #endif
                 sceneReady = true
             } catch {
+                print("[Scenario] Store build failed: \(error)")
                 setupError = "The supermarket could not be loaded. Close the experience and try again."
             }
         } attachments: {
@@ -2128,8 +2129,11 @@ struct ImmersiveExperienceView: View {
     private func buildDairy() throws {
         let z: Float = -14.5
         let assets = StoreAssets.shared
-        if let fridge = assets.instance(AssetCatalog.fridge, named:"DairyFridge") {
-            fridge.position = [-1.85,0,z]
+        // The fridge model sits 0.25 m further back than the placeholder so the cart stays clear of its front.
+        let fridgeModel = assets.instance(AssetCatalog.fridge, named:"DairyFridge")
+        let shelfZ = z - 0.25 - AssetCatalog.fridgeDepth / 2 + 0.22
+        if let fridge = fridgeModel {
+            fridge.position = [-1.85,0,z-0.25]
             addGroundingShadow(to: fridge); world.addChild(fridge)
         } else {
             var cabinet = StoreMesh()
@@ -2147,23 +2151,30 @@ struct ImmersiveExperienceView: View {
         coolGlow.light.intensity = 400; coolGlow.light.attenuationRadius = 2.2; coolGlow.position = [-1.7,1.6,z]
         world.addChild(coolGlow)
 
-        for board in 0..<4 {
-            let y = Float(0.35) + Float(board)*Float(0.6)
-            world.addChild(Market.box("DairyBoard\(board)",[1.7,0.02,0.4],[-1.75,y,z],UIColor(white:0.94,alpha:1)))
+        // The model fridge has 2 real shelves; the placeholder 4 boards. 6 products each (models count against the entity budget).
+        let boardHeights = fridgeModel == nil ? (0..<4).map { Float(0.35) + Float($0) * Float(0.6) } : AssetCatalog.fridgeShelfHeights
+        for (board, y) in boardHeights.enumerated() {
+            if fridgeModel == nil {
+                world.addChild(Market.box("DairyBoard\(board)",[1.7,0.02,0.4],[-1.75,y,z],UIColor(white:0.94,alpha:1)))
+            }
             var items = StoreMesh()
             let colors: [UIColor] = [.white, UIColor(red:0.92,green:0.95,blue:0.75,alpha:1), UIColor(red:0.95,green:0.85,blue:0.35,alpha:1)]
+            let itemZ = fridgeModel == nil ? z : shelfZ
             for column in 0..<6 {
-                let x = Float(-2.35) + Float(column)*Float(0.22)
+                let x = fridgeModel == nil ? Float(-2.35) + Float(column)*Float(0.22) : Float(-2.55) + Float(column)*Float(0.28)
                 let type = (board+column) % 3
                 if let model = assets.instance(dairyModels[type]) {
-                    model.position = [x,y,z]; model.orientation = simd_quatf(angle:degrees(5)*jitter(board &* 11 &+ column),axis:[0,1,0])
+                    model.position = [x,y,itemZ]; model.orientation = simd_quatf(angle:degrees(5)*jitter(board &* 11 &+ column),axis:[0,1,0])
                     world.addChild(model); continue
                 }
                 if type == 0 { items.box([0.07,0.22,0.07],at:[x,y+0.11,z],material:0) }
                 else if type == 1 { items.cylinder(radius:0.045,height:0.09,at:[x,y+0.045,z],material:1) }
                 else { items.box([0.09,0.05,0.09],at:[x,y+0.025,z],material:2) }
             }
-            world.addChild(try items.entity("DairyItems\(board)",materials: colors.map { Market.material($0) }))
+            // Empty when every item on this shelf is a real model (an empty mesh cannot be built).
+            if !items.vertices.isEmpty {
+                world.addChild(try items.entity("DairyItems\(board)",materials: colors.map { Market.material($0) }))
+            }
         }
 
         // Named prediction candidates — see the matching comment in buildProduce().
@@ -2182,13 +2193,13 @@ struct ImmersiveExperienceView: View {
             let label = ModelEntity(mesh:.generateBox(size:[0.072,0.10,0.001]), materials:[Market.material(UIColor(red:0.10,green:0.30,blue:0.75,alpha:1))])
             label.position = [0,0.02,0.036]; milk.addChild(label)
             return milk
-        }, at:[-1.75,1.06,z], halfHeight:0.11, color:.white)
+        }, at: fridgeModel == nil ? [-1.75,1.06,z] : [-1.75, AssetCatalog.fridgeShelfHeights[1] + 0.11, shelfZ + 0.1], halfHeight:0.11, color:.white)
         let cheeseColor = UIColor(red:0.95,green:0.85,blue:0.35,alpha:1)
         hero("HeroProduct_1_Cheese", model:AssetCatalog.cheese, placeholder:{ ModelEntity(mesh:.generateBox(size:[0.09,0.05,0.09]), materials:[Market.material(cheeseColor)]) },
-             at:[-1.75,0.63,z], halfHeight:0.025, color:cheeseColor)
+             at: fridgeModel == nil ? [-1.75,0.63,z] : [-2.05, AssetCatalog.fridgeShelfHeights[1] + 0.025, shelfZ + 0.1], halfHeight:0.025, color:cheeseColor)
         let yoghurtColor = UIColor(red:0.92,green:0.95,blue:0.75,alpha:1)
         hero("HeroProduct_1_Yoghurt", model:AssetCatalog.yoghurt, placeholder:{ ModelEntity(mesh:.generateCylinder(height:0.09,radius:0.045), materials:[Market.material(yoghurtColor)]) },
-             at:[-1.75,1.63,z], halfHeight:0.045, color:yoghurtColor)
+             at: fridgeModel == nil ? [-1.75,1.63,z] : [-1.45, AssetCatalog.fridgeShelfHeights[1] + 0.045, shelfZ + 0.1], halfHeight:0.045, color:yoghurtColor)
 
         try buildAisleSign("DAIRY & EGGS", x:-1.75, z:z)
     }

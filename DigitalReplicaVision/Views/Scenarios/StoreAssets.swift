@@ -86,7 +86,10 @@ nonisolated enum AssetCatalog {
     // c) Fittings. Products on a model shelf sit at these heights (match the model).
     static let shelf = AssetSpec(file: "Shelf_Gondola", fit: .height(2.2))
     static let shelfBoardHeights: [Float] = [0.25, 0.65, 1.05, 1.45, 1.85]
-    static let fridge = AssetSpec(file: "Fridge_Upright", fit: .height(2.0))
+    static let fridge = AssetSpec(file: "Fridge_Upright", fit: .height(2.11))
+    /// Shelf heights inside the fridge model (Mixall open dairy fridge, front faces +Z, 0.82 m deep).
+    static let fridgeShelfHeights: [Float] = [0.35, 1.01]
+    static let fridgeDepth: Float = 0.82
     static let checkout = AssetSpec(file: "CheckoutCounter", fit: .height(0.95))
     static let ceilingLight = AssetSpec(file: "CeilingLight", fit: .longestSide(1.2))
     static let basket = AssetSpec(file: "Basket", fit: .height(0.25))
