@@ -214,6 +214,36 @@ final class StoreAssets {
         holder.scale = SIMD3<Float>(repeating: target / max(measured, 0.0001))
         let fitted = holder.visualBounds(relativeTo: pivot)
         holder.position -= SIMD3<Float>(fitted.center.x, fitted.min.y, fitted.center.z)
-        return pivot
+        return flattened(pivot)
+    }
+
+    /// The same model as one parent with its mesh pieces directly under it, each
+    /// with its full position, turn and size baked in. A loaded file is several
+    /// nested entities per copy; this cuts every copy to 1 + its pieces, which
+    /// matters when the store places hundreds of copies (see the entity budget).
+    /// Animated or rigged models (characters) are left as they are.
+    static func flattened(_ pivot: Entity) -> Entity {
+        var parts: [(Entity, ModelComponent)] = []
+        var animated = false
+        func collect(_ entity: Entity) {
+            if !entity.availableAnimations.isEmpty { animated = true }
+            if let model = entity.components[ModelComponent.self] {
+                parts.append((entity, model))
+                if let rigged = entity as? ModelEntity, !rigged.jointNames.isEmpty { animated = true }
+            }
+            entity.children.forEach(collect)
+        }
+        collect(pivot)
+        guard !animated, !parts.isEmpty else { return pivot }
+        let flat = Entity()
+        flat.name = pivot.name
+        for (entity, model) in parts {
+            let piece = ModelEntity()
+            piece.name = entity.name
+            piece.model = model
+            piece.transform = Transform(matrix: entity.transformMatrix(relativeTo: pivot))
+            flat.addChild(piece)
+        }
+        return flat
     }
 }
