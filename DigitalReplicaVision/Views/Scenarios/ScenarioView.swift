@@ -993,6 +993,8 @@ enum StorePath {
             FloorObstacle(name: "Personal care shelf", minX: 1.57, maxX: 2.13, minZ: -35.22, maxZ: -33.78),
             FloorObstacle(name: "Health shelf", minX: 1.57, maxX: 2.13, minZ: -39.22, maxZ: -37.78),
             FloorObstacle(name: "Checkout counters", minX: -3.3, maxX: 4.8, minZ: -43.35, maxZ: -42.65),
+            FloorObstacle(name: "Checkout counter (model)", minX: -3.8, maxX: 1.0, minZ: -44.23, maxZ: -42.65),
+            FloorObstacle(name: "Self-checkouts", minX: 1.8, maxX: 5.1, minZ: -43.45, maxZ: -42.55),
             FloorObstacle(name: "Entrance doors", minX: -7.8, maxX: 7.8, minZ: 1.15, maxZ: 1.3),
             FloorObstacle(name: "Left wall", minX: -7.9, maxX: -7.75, minZ: -47, maxZ: 1.3),
             FloorObstacle(name: "Right wall", minX: 7.75, maxX: 7.9, minZ: -47, maxZ: 1.3),
@@ -1015,7 +1017,7 @@ enum StorePath {
         Shopper(name: "Shopper_Beverages", spot: FloorPoint(-3.05, -30.5), minX: -3.65, maxX: -2.8, minZ: -32.75, maxZ: -28.0),
         Shopper(name: "Shopper_Snacks", spot: FloorPoint(-1.25, -26.5), minX: -1.5, maxX: -0.85, minZ: -26.8, maxZ: -26.2),
         Shopper(name: "Shopper_Checkout", spot: FloorPoint(-2.6, -39), minX: -3.2, maxX: -2.35, minZ: -41.3, maxZ: -36.5),
-        Shopper(name: "Shopper_AtCheckout", spot: FloorPoint(-1.6, -43), minX: -1.85, maxX: -1.35, minZ: -43.3, maxZ: -42.7),
+        Shopper(name: "Shopper_AtCheckout", spot: FloorPoint(3.4, -42.1), minX: 3.15, maxX: 3.65, minZ: -42.35, maxZ: -41.85),
         Shopper(name: "Shopper_Produce", spot: FloorPoint(-3.2, -7.5), minX: -3.8, maxX: -2.95, minZ: -8.8, maxZ: -6.0),
         Shopper(name: "Staff_Restocking", spot: FloorPoint(1.5, -18.5), minX: 1.25, maxX: 1.75, minZ: -18.75, maxZ: -18.25),
     ]
@@ -2333,6 +2335,21 @@ struct ImmersiveExperienceView: View {
     private func buildCheckout() throws {
         let z: Float = -43
         let assets = StoreAssets.shared
+        if let counter = assets.instance(AssetCatalog.checkout, named:"CheckoutCounter") {
+            // One staffed lane: its belt (front half of the model, towards +X) runs under the
+            // participant's items at z -43; the front edge stays at -42.65 like the old counters.
+            counter.position = [-1.4, 0, -43.44]
+            addGroundingShadow(to: counter); world.addChild(counter)
+            for (index, x) in [Float(2.6), 4.3].enumerated() {
+                if let kiosk = assets.instance(AssetCatalog.selfCheckout, named:"SelfCheckout_\(index)") {
+                    kiosk.position = [x, 0, z]
+                    addGroundingShadow(to: kiosk); world.addChild(kiosk)
+                }
+            }
+            world.addChild(makeShopper(position:[-2.4,0,z-1.6],name:"Cashier"))
+            try buildAisleSign("CHECKOUT", x:0, z:z-2)
+            return
+        }
         if assets.has(AssetCatalog.checkout) {
             for index in 0..<4 {
                 let counter = assets.instance(AssetCatalog.checkout, named:"CheckoutCounter_\(index)")!
@@ -3215,7 +3232,7 @@ struct ImmersiveExperienceView: View {
 
     /// Checkout: the items go from the cart onto the belt of the lane in front.
     private func moveItemsToBelt() async throws {
-        let beltTop: Float = StoreAssets.shared.has(AssetCatalog.checkout) ? 0.95 : 0.97
+        let beltTop: Float = StoreAssets.shared.has(AssetCatalog.checkout) ? AssetCatalog.checkoutBeltTop : 0.97
         for (index, item) in collectedItems.enumerated() {
             item.setParent(world, preservingWorldTransform:true)
             let lift = -item.visualBounds(relativeTo:item).min.y

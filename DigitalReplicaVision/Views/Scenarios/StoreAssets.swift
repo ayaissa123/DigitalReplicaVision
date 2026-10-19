@@ -96,7 +96,11 @@ nonisolated enum AssetCatalog {
     /// Shelf heights inside the fridge model (Mixall open dairy fridge, front faces +Z, 0.82 m deep).
     static let fridgeShelfHeights: [Float] = [0.35, 1.01]
     static let fridgeDepth: Float = 0.82
-    static let checkout = AssetSpec(file: "CheckoutCounter", fit: .height(0.95))
+    /// Mixall checkout counter, scaled 1.43x so its belt is 0.80 m high (4.8 m long, 1.6 m deep,
+    /// customer side +Z, belt on the front half towards +X).
+    static let checkout = AssetSpec(file: "CheckoutCounter", fit: .height(1.415))
+    static let checkoutBeltTop: Float = 0.80
+    static let selfCheckout = AssetSpec(file: "SelfCheckout", fit: .height(1.37))
     static let ceilingLight = AssetSpec(file: "CeilingLight", fit: .longestSide(1.2))
     static let basket = AssetSpec(file: "Basket", fit: .height(0.25))
     static let produceStand = AssetSpec(file: "Display_ProduceStand", fit: .height(1.14))
@@ -123,7 +127,7 @@ nonisolated enum AssetCatalog {
 
     static var allModels: [AssetSpec] {
         var specs: [AssetSpec] = [cart, milk, yoghurt, cheese, apple, orange, peach, banana, tomato, broccoli, lettuce, crate,
-                                  shelf, fridge, checkout, ceilingLight, basket, produceStand, tieredStand, stockBox, register,
+                                  shelf, fridge, checkout, ceilingLight, basket, produceStand, tieredStand, stockBox, register, selfCheckout,
                                   replica, cashier] + shoppers
         for list in productsByAisle.values { specs += list }
         var seen = Set<String>()
