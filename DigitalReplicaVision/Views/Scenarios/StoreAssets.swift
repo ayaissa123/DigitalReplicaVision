@@ -56,8 +56,11 @@ nonisolated enum AssetCatalog {
     // b) Products. Index = shelf slot type: 0 tall bottle, 1 large box, 2 can/jar, 3 small box/bag.
     static let slotHeights: [Float] = [0.22, 0.15, 0.12, 0.10]
     static let productsByAisle: [String: [AssetSpec]] = {
+        // Flat or lying products are sized by their longest side instead of their height.
+        let longest: [String: Float] = ["Product_BreadLoaf": 0.30, "Product_RollsBag": 0.18, "Product_PizzaBox": 0.22,
+                                        "Product_TeaBox": 0.16, "Product_SpongePack": 0.15]
         func four(_ names: [String]) -> [AssetSpec] {
-            names.enumerated().map { AssetSpec(file: $0.element, fit: .height(slotHeights[$0.offset])) }
+            names.enumerated().map { AssetSpec(file: $0.element, fit: longest[$0.element].map { .longestSide($0) } ?? .height(slotHeights[$0.offset])) }
         }
         return [
             "Snacks": four(["Product_SnackBag", "Product_CrackerBox", "Product_NutsJar", "Product_ChipsBag"]),
@@ -84,8 +87,11 @@ nonisolated enum AssetCatalog {
     static let crate = AssetSpec(file: "Produce_Crate", fit: .height(0.25))
 
     // c) Fittings. Products on a model shelf sit at these heights (match the model).
-    static let shelf = AssetSpec(file: "Shelf_Gondola", fit: .height(2.2))
-    static let shelfBoardHeights: [Float] = [0.25, 0.65, 1.05, 1.45, 1.85]
+    static let shelf = AssetSpec(file: "Shelf_Gondola", fit: .height(1.9))
+    /// The Mixall gondola shelf (1.2 m wide, front +Z): tops of its bottom deck and two shelves.
+    static let shelfBoardHeights: [Float] = [0.14, 0.67, 1.17]
+    static let shelfColumns = 6
+    static let shelfLength: Float = 1.2
     static let fridge = AssetSpec(file: "Fridge_Upright", fit: .height(2.11))
     /// Shelf heights inside the fridge model (Mixall open dairy fridge, front faces +Z, 0.82 m deep).
     static let fridgeShelfHeights: [Float] = [0.35, 1.01]

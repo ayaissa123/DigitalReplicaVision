@@ -2276,15 +2276,20 @@ struct ImmersiveExperienceView: View {
             shelf.addChild(try frame.entity("\(tag)Frame",materials:[Market.material(frameColor,roughness:0.5,texture:ProceduralTexture.brushedMetal(base:frameColor))]))
         }
         let productModels = AssetCatalog.productsByAisle[tag] ?? AssetCatalog.productsByAisle["Pantry"]!
-        for board in 0..<5 {
+        // The model shelf has its own levels and width; the placeholder 5 full boards of 8 products, 1.44 m long.
+        let boards = shelfModel == nil ? 5 : AssetCatalog.shelfBoardHeights.count
+        let columns = shelfModel == nil ? 8 : AssetCatalog.shelfColumns
+        let spacing: Float = shelfModel == nil ? 0.18 : 0.20
+        let length = shelfModel == nil ? Float(1.44) : AssetCatalog.shelfLength
+        for board in 0..<boards {
             let y = shelfModel == nil ? Float(0.25) + Float(board) * Float(0.4) : AssetCatalog.shelfBoardHeights[board]
             if shelfModel == nil {
                 shelf.addChild(Market.box("\(tag)Board\(board)",[1.44,0.025,0.52],[0,y,0],UIColor(white:0.972,alpha:1)))
             }
-            rails.box([1.44,0.035,0.015],at:[0,y,0.267])
+            rails.box([length,0.035,0.015],at:[0,y,0.267])
             let price = Market.text("\(aisleTitle(tag))  ·  \(["$2.50", "$3.50", "$4.20", "$1.90", "$5.00"][board])*",width:1.2,height:0.028,size:0.024,color:.darkGray)
-            price.position = [-0.60,y+0.014,0.278]; shelf.addChild(price)
-            for column in 0..<7 {
+            price.position = [-length/2 + 0.12,y+0.014,0.278]; shelf.addChild(price)
+            for column in 0..<columns {
                 let type = (board*7+column) % 4
                 let palettes: [[UIColor]] = [[.systemBlue,.systemGreen,.systemRed,.systemOrange],
                     [.systemYellow,.systemPurple,.systemIndigo,.systemTeal],[.systemRed,.systemOrange,.systemGreen],[.systemPink,.systemMint,.systemCyan]]
@@ -2301,12 +2306,12 @@ struct ImmersiveExperienceView: View {
                 else { mesh.box([w,h,d],at:[0,h/Float(2),0]) }
                 mesh.box([w*Float(0.8),h*Float(0.45),0.001],at:[0,h*Float(0.52),d/Float(2)+0.001],material:1)
                 let name = "Product_\(tag)_\(board)_\(column)"
-                let px = Float(-0.60) + Float(column)*Float(0.20)
+                let px = -Float(columns - 1) * spacing / 2 + Float(column) * spacing
                 if let model = assets.instance(productModels[type], named:name) {
-                    // Real models get small natural variations; picked items (row 0) are never missing.
+                    // Real models get small natural variations in position and turn (every spot is filled).
                     let seed = (tag.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) &* 31 &+ board &* 7 &+ column
-                    if board > 0 && jitter(seed) > 0.84 { continue }
-                    model.position = [px + jitter(seed &+ 1) * 0.015, y+0.014, 0.08 + jitter(seed &+ 2) * 0.01]
+                    // The model shelf's measured heights are the board tops; the placeholder's are board centres.
+                    model.position = [px + jitter(seed &+ 1) * 0.015, y + (shelfModel == nil ? 0.014 : 0.002), 0.08 + jitter(seed &+ 2) * 0.01]
                     model.orientation = simd_quatf(angle:degrees(4) * jitter(seed &+ 3),axis:[0,1,0])
                     products[name] = model; shelf.addChild(model)
                     continue
