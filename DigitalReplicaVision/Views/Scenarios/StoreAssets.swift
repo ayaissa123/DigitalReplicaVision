@@ -45,12 +45,13 @@ nonisolated enum AssetCatalog {
     static let folder = "Store"
 
     // a) The participant's cart.
-    static let cart = AssetSpec(file: "Cart", fit: .height(1.0))
-    /// Where the handle bar's centre is on the fitted cart model (metres, base centre = origin).
-    static let cartHandle = SIMD3<Float>(0, 1.0, 0.42)
-    static let cartHandleHalfWidth: Float = 0.25
+    static let cart = AssetSpec(file: "Cart", fit: .height(1.0), yawFix: 180)
+    /// Where the handle bar's centre is on the fitted cart model (metres, base centre = origin),
+    /// measured from the Mixall trolley.
+    static let cartHandle = SIMD3<Float>(0, 0.97, 0.37)
+    static let cartHandleHalfWidth: Float = 0.23
     /// Centre of the basket floor on the fitted cart model, where picked items land.
-    static let cartBasketFloor = SIMD3<Float>(0, 0.55, -0.05)
+    static let cartBasketFloor = SIMD3<Float>(0, 0.45, -0.07)
 
     // b) Products. Index = shelf slot type: 0 tall bottle, 1 large box, 2 can/jar, 3 small box/bag.
     static let slotHeights: [Float] = [0.22, 0.15, 0.12, 0.10]

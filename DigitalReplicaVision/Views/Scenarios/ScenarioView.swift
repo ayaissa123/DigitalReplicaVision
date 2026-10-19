@@ -2016,11 +2016,22 @@ struct ImmersiveExperienceView: View {
         try pile("TomatoDisplay", colors:[UIColor(red:0.88,green:0.15,blue:0.10,alpha:1)], count:9, radius:0.04, spreadZ:0.4, xBase:-1.85, model:AssetCatalog.tomato)
         try pile("BroccoliDisplay", colors:[UIColor(red:0.15,green:0.55,blue:0.15,alpha:1)], count:6, radius:0.07, spreadZ:1.2, xBase:-1.85, model:AssetCatalog.broccoli)
 
-        var bananas = StoreMesh()
-        for index in 0..<8 {
-            bananas.cylinder(radius:0.022, height:0.16, at:[Float(-2.1)+Float(index%4)*0.09, 1.0, z-1.9-Float(index/4)*0.1])
+        if assets.has(AssetCatalog.banana) {
+            let bananas = Entity(); bananas.name = "BananaDisplay"
+            for index in 0..<8 {
+                let banana = assets.instance(AssetCatalog.banana)!
+                banana.position = [Float(-2.1)+Float(index%4)*0.09, 0.97, z-1.55-Float(index/4)*0.1]
+                banana.orientation = simd_quatf(angle:.pi/2 + 0.3 * jitter(index &* 5), axis:[0,1,0])
+                bananas.addChild(banana)
+            }
+            world.addChild(bananas)
+        } else {
+            var bananas = StoreMesh()
+            for index in 0..<8 {
+                bananas.cylinder(radius:0.022, height:0.16, at:[Float(-2.1)+Float(index%4)*0.09, 1.0, z-1.9-Float(index/4)*0.1])
+            }
+            world.addChild(try bananas.entity("BananaDisplay", materials:[Market.material(UIColor(red:0.98,green:0.88,blue:0.10,alpha:1))]))
         }
-        world.addChild(try bananas.entity("BananaDisplay", materials:[Market.material(UIColor(red:0.98,green:0.88,blue:0.10,alpha:1))]))
 
         var carrotsAndCaps = StoreMesh()
         for index in 0..<8 { carrotsAndCaps.cylinder(radius:0.012,height:0.15,at:[Float(-1.9)+Float(index)*0.045,0.98,z+0.85]) }
@@ -2033,9 +2044,20 @@ struct ImmersiveExperienceView: View {
             Market.material(UIColor(red:0.85,green:0.15,blue:0.12,alpha:1)),
             Market.material(UIColor(red:0.95,green:0.80,blue:0.10,alpha:1))]))
 
-        var lettuce = StoreMesh()
-        for index in 0..<4 { lettuce.cylinder(radius:0.09,height:0.03,at:[Float(-1.9)+Float(index)*0.11,0.97,z+2.6]) }
-        world.addChild(try lettuce.entity("LettuceDisplay", materials:[Market.material(UIColor(red:0.35,green:0.62,blue:0.25,alpha:1))]))
+        if assets.has(AssetCatalog.lettuce) {
+            let heads = Entity(); heads.name = "LettuceDisplay"
+            for index in 0..<4 {
+                let head = assets.instance(AssetCatalog.lettuce)!
+                head.position = [Float(-1.95)+Float(index)*0.16, 0.96, z+1.5]
+                head.orientation = simd_quatf(angle:.pi * jitter(index &* 9), axis:[0,1,0])
+                heads.addChild(head)
+            }
+            world.addChild(heads)
+        } else {
+            var lettuce = StoreMesh()
+            for index in 0..<4 { lettuce.cylinder(radius:0.09,height:0.03,at:[Float(-1.9)+Float(index)*0.11,0.97,z+2.6]) }
+            world.addChild(try lettuce.entity("LettuceDisplay", materials:[Market.material(UIColor(red:0.35,green:0.62,blue:0.25,alpha:1))]))
+        }
 
         let tag = Market.text("FRESH APPLES", width:0.3, height:0.05, size:0.028, color: Market.green, bold:true)
         let tagBg = Market.box("PriceTag",[0.32,0.07,0.008],[-1.85,1.32,z-1.4],.white)
