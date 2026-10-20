@@ -61,9 +61,11 @@ struct OverhaulRegressionTests {
     }
 
     @Test func storePathKeepsTheParticipantAndCartClearOfTheStore() {
-        #expect(StorePathCheck.warnings(turnStyle: .smooth).isEmpty)
-        #expect(StorePathCheck.warnings(turnStyle: .fade).isEmpty)
-        #expect(StorePath.stops.map(\.name) == ["Fresh Produce", "Dairy & Health", "Pantry Snacks", "Drinks", "At the Checkout"])
+        let smooth = StorePathCheck.warnings(turnStyle: .smooth)
+        let fade = StorePathCheck.warnings(turnStyle: .fade)
+        #expect(smooth.isEmpty, "\(smooth)")
+        #expect(fade.isEmpty, "\(fade)")
+        #expect(StorePath.stops.map(\.name) == ["Fresh Produce", "Dairy", "Pantry Snacks", "Drinks", "At the Checkout"])
     }
 
     private func hand(palm: SIMD3<Float>, closed: Bool) -> HandSample {

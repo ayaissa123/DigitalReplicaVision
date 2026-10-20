@@ -37,7 +37,7 @@ nonisolated struct GroceryProduct: Sendable, Hashable, Identifiable {
 }
 
 nonisolated enum GroceryCatalog {
-    static let stopNames = ["Fresh Produce", "Dairy & Health", "Pantry Snacks", "Drinks"]
+    static let stopNames = ["Fresh Produce", "Dairy", "Pantry Snacks", "Drinks"]
 
     private static func p(_ id: String, _ name: String, _ brand: String, _ price: PriceLevel, _ tags: [String],
                           _ keywords: [String], _ shape: ProductShape, _ color: SIMD3<Float>, _ model: String? = nil) -> GroceryProduct {

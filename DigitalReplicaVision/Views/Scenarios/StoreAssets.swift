@@ -53,60 +53,64 @@ nonisolated enum AssetCatalog {
     /// Centre of the basket floor on the fitted cart model, where picked items land.
     static let cartBasketFloor = SIMD3<Float>(0, 0.45, -0.07)
 
-    // b) Products. Index = shelf slot type: 0 tall bottle, 1 large box, 2 can/jar, 3 small box/bag.
-    static let slotHeights: [Float] = [0.22, 0.15, 0.12, 0.10]
-    static let productsByAisle: [String: [AssetSpec]] = {
-        // Flat or lying products are sized by their longest side instead of their height.
-        let longest: [String: Float] = ["Product_BreadLoaf": 0.30, "Product_RollsBag": 0.18, "Product_PizzaBox": 0.22,
-                                        "Product_TeaBox": 0.16, "Product_SpongePack": 0.15]
-        func four(_ names: [String]) -> [AssetSpec] {
-            names.enumerated().map { AssetSpec(file: $0.element, fit: longest[$0.element].map { .longestSide($0) } ?? .height(slotHeights[$0.offset])) }
-        }
-        return [
-            "Snacks": four(["Product_SnackBag", "Product_CrackerBox", "Product_NutsJar", "Product_ChipsBag"]),
-            "Beverages": four(["Product_WaterBottle", "Product_JuiceCarton", "Product_SodaCan", "Product_TeaBox"]),
-            "BeveragesR": four(["Product_WaterBottle", "Product_JuiceCarton", "Product_SodaCan", "Product_TeaBox"]),
-            "Bakery": four(["Product_BreadLoaf", "Product_OatsBox", "Product_RollsBag", "Product_CrackerBox"]),
-            "Frozen": four(["Product_SmoothieBottle", "Product_PizzaBox", "Product_IceCreamTub", "Product_PeasBag"]),
-            "Household": four(["Product_DetergentBottle", "Product_LaundryBox", "Product_SprayBottle", "Product_SpongePack"]),
-            "PersonalCare": four(["Product_ShampooBottle", "Product_TissueBox", "Product_Deodorant", "Product_Toothpaste"]),
-            "Health": four(["Product_VitaminBottle", "Product_FirstAidBox", "Product_Sunscreen", "Product_Plasters"]),
-            "Pantry": four(["Product_CerealBox", "Product_PastaBag", "Product_SauceJar", "Product_RiceBag"]),
-        ]
-    }()
-    static let milk = AssetSpec(file: "Product_MilkCarton", fit: .height(0.22))
-    static let yoghurt = AssetSpec(file: "Product_Yoghurt", fit: .height(0.09))
-    static let cheese = AssetSpec(file: "Product_Cheese", fit: .height(0.05))
-    static let apple = AssetSpec(file: "Fruit_Apple", fit: .height(0.08))
-    static let orange = AssetSpec(file: "Fruit_Orange", fit: .height(0.08))
-    static let peach = AssetSpec(file: "Fruit_Peach", fit: .height(0.07))
-    static let banana = AssetSpec(file: "Fruit_Banana", fit: .longestSide(0.20))
-    static let tomato = AssetSpec(file: "Veg_Tomato", fit: .height(0.06))
-    static let broccoli = AssetSpec(file: "Veg_Broccoli", fit: .height(0.14))
-    static let lettuce = AssetSpec(file: "Veg_Lettuce", fit: .height(0.15))
-    static let crate = AssetSpec(file: "Produce_Crate", fit: .height(0.25))
+    // b) The store: the MixWall supermarket, exported zone by zone from the Unity scene
+    //    (see ~/VisionProPipeline/mixwall). Each zone is placed as it is, at the origin.
+    static let mixWallFolder = "MixWall"
+    static let storeZones = ["Shell", "Ceiling", "Signs", "ZoneProduce", "ZoneBakery", "ZoneBackFridges",
+                             "ZoneAisles", "ZoneCandy", "ZoneFreshCounters", "ZoneCheckout", "ZoneEntrance"]
 
-    // c) Fittings. Products on a model shelf sit at these heights (match the model).
-    static let shelf = AssetSpec(file: "Shelf_Gondola", fit: .height(1.9))
-    /// The Mixall gondola shelf (1.2 m wide, front +Z): tops of its bottom deck and two shelves.
-    static let shelfBoardHeights: [Float] = [0.14, 0.67, 1.17]
-    static let shelfColumns = 6
-    static let shelfLength: Float = 1.2
-    static let fridge = AssetSpec(file: "Fridge_Upright", fit: .height(2.11))
-    /// Shelf heights inside the fridge model (Mixall open dairy fridge, front faces +Z, 0.82 m deep).
-    static let fridgeShelfHeights: [Float] = [0.35, 1.01]
-    static let fridgeDepth: Float = 0.82
-    /// Mixall checkout counter, scaled 1.43x so its belt is 0.80 m high (4.8 m long, 1.6 m deep,
-    /// customer side +Z, belt on the front half towards +X).
-    static let checkout = AssetSpec(file: "CheckoutCounter", fit: .height(1.415))
-    static let checkoutBeltTop: Float = 0.80
-    static let selfCheckout = AssetSpec(file: "SelfCheckout", fit: .height(1.37))
-    static let ceilingLight = AssetSpec(file: "CeilingLight", fit: .longestSide(1.2))
+    // c) Separate product models (picked items and the shelf spots they come from),
+    //    sized to their real longest side in metres.
+    static let mixWallProducts: [AssetSpec] = [
+        ("Mix_Bottle_1", 0.400), ("Mix_Bottle_5", 0.170), ("Mix_Bottle_juice_1_1", 0.290),
+        ("Mix_Bottle_milk_m_1", 0.280), ("Mix_Bottle_milk_s_1", 0.260), ("Mix_Bottle_water_m_1", 0.260),
+        ("Mix_Bottle_water_s_1", 0.240), ("Mix_Box_candy_1_1", 0.170), ("Mix_Box_crispie_1_1", 0.320),
+        ("Mix_Box_juice_1_1", 0.250), ("Mix_Box_milk_1_1", 0.220), ("Mix_Box_milk_2_1", 0.180),
+        ("Mix_Box_milk_2_5", 0.180), ("Mix_Box_tea_1_1", 0.160), ("Mix_Broccoli", 0.080),
+        ("Mix_Cabbage", 0.190), ("Mix_Can_corn_1__1", 0.100), ("Mix_Can_peas_1__1", 0.100),
+        ("Mix_Can_soda_1", 0.140), ("Mix_Carrot", 0.190), ("Mix_Cheese_1_1", 0.370),
+        ("Mix_Cheese_6_1", 0.110), ("Mix_Cucumber", 0.160), ("Mix_Garlic", 0.070),
+        ("Mix_Icecream_5_1", 0.160), ("Mix_Lemon", 0.120), ("Mix_Mushroom", 0.050),
+        ("Mix_Orange", 0.080), ("Mix_Pack_chips_1", 0.350), ("Mix_Pack_chips_5", 0.350),
+        ("Mix_Pack_coffe_1", 0.200), ("Mix_Pack_crips_1", 0.100), ("Mix_Pack_pasta_1", 0.250),
+        ("Mix_Papaya", 0.150), ("Mix_Pear", 0.140), ("Mix_Potato", 0.130),
+        ("Mix_Tomato", 0.120), ("Mix_apple", 0.070), ("Mix_banana", 0.190),
+    ].map { AssetSpec(file: "\(mixWallFolder)/Products/\($0.0)", fit: .longestSide($0.1)) }
+
+    /// The model each catalogue product is shown with (product id -> MixWall model).
+    /// Products without one keep a simple shape in their own colour.
+    static let productModels: [String: String] = [
+        // Fresh Produce
+        "apples": "Mix_apple", "organic-apples": "Mix_apple", "bananas": "Mix_banana", "avocados": "Mix_Pear",
+        "baby-spinach": "Mix_Cabbage", "tomatoes": "Mix_Tomato", "organic-carrots": "Mix_Carrot", "salad-kit": "Mix_Cabbage",
+        "sweet-potatoes": "Mix_Potato", "lemons": "Mix_Lemon", "mushrooms": "Mix_Mushroom", "broccoli": "Mix_Broccoli",
+        "oranges": "Mix_Orange", "lettuce": "Mix_Cabbage", "garlic": "Mix_Garlic", "exotic-fruit": "Mix_Papaya",
+        // Dairy
+        "full-cream-milk": "Mix_Box_milk_1_1", "oat-milk": "Mix_Box_milk_2_1", "almond-milk": "Mix_Box_milk_2_5",
+        "lactose-free-milk": "Mix_Bottle_milk_s_1", "greek-yoghurt": "Mix_Icecream_5_1", "protein-yoghurt": "Mix_Icecream_5_1",
+        "cheese-block": "Mix_Cheese_6_1", "vegan-cheese": "Mix_Cheese_6_1", "kefir": "Mix_Bottle_milk_m_1",
+        "cottage-cheese": "Mix_Icecream_5_1", "cream": "Mix_Bottle_milk_s_1", "kids-yoghurt": "Mix_Icecream_5_1",
+        // Pantry Snacks
+        "crackers": "Mix_Box_crispie_1_1", "mixed-nuts": "Mix_Can_corn_1__1", "protein-bars": "Mix_Box_candy_1_1",
+        "potato-chips": "Mix_Pack_chips_1", "rice-cakes": "Mix_Pack_crips_1", "dark-chocolate": "Mix_Box_candy_1_1",
+        "granola": "Mix_Box_crispie_1_1", "instant-noodles": "Mix_Pack_pasta_1", "gf-biscuits": "Mix_Box_candy_1_1",
+        "dried-fruit": "Mix_Pack_crips_1", "pasta": "Mix_Pack_pasta_1", "pasta-sauce": "Mix_Can_corn_1__1",
+        "rice": "Mix_Pack_pasta_1", "spice-mix": "Mix_Can_peas_1__1", "baking-mix": "Mix_Box_crispie_1_1",
+        "peanut-butter": "Mix_Can_peas_1__1", "popcorn": "Mix_Pack_crips_1", "cereal": "Mix_Box_crispie_1_1",
+        // Drinks
+        "cola": "Mix_Can_soda_1", "sugar-free-cola": "Mix_Can_soda_1", "sparkling-water": "Mix_Bottle_water_s_1",
+        "still-water": "Mix_Bottle_water_m_1", "energy-drink": "Mix_Can_soda_1", "iced-coffee": "Mix_Bottle_juice_1_1",
+        "ground-coffee": "Mix_Pack_coffe_1", "tea": "Mix_Box_tea_1_1", "green-tea": "Mix_Box_tea_1_1",
+        "kombucha": "Mix_Bottle_juice_1_1", "orange-juice": "Mix_Box_juice_1_1", "sports-drink": "Mix_Bottle_1",
+        "cold-brew": "Mix_Bottle_juice_1_1", "coconut-water": "Mix_Bottle_water_s_1", "oat-latte": "Mix_Box_milk_2_1",
+        "lemonade": "Mix_Bottle_juice_1_1", "protein-shake": "Mix_Bottle_milk_s_1",
+    ]
+
+    static func mixWallProduct(_ name: String) -> AssetSpec? {
+        mixWallProducts.first { $0.file.hasSuffix("/" + name) }
+    }
+
     static let basket = AssetSpec(file: "Basket", fit: .height(0.25))
-    static let produceStand = AssetSpec(file: "Display_ProduceStand", fit: .height(1.14))
-    static let tieredStand = AssetSpec(file: "Display_Pallet", fit: .height(0.69))
-    static let stockBox = AssetSpec(file: "Box_ShopLarge", fit: .height(0.24))
-    static let register = AssetSpec(file: "Checkout_Register", fit: .height(0.40))
 
     // d) People and their animations (Mixamo; see the guide).
     static let replica = AssetSpec(file: "Character_Replica", fit: .height(1.70))
@@ -126,10 +130,7 @@ nonisolated enum AssetCatalog {
     static let testAsset = AssetSpec(file: "Debug/TestAsset_Crate", fit: .height(0.4))
 
     static var allModels: [AssetSpec] {
-        var specs: [AssetSpec] = [cart, milk, yoghurt, cheese, apple, orange, peach, banana, tomato, broccoli, lettuce, crate,
-                                  shelf, fridge, checkout, ceilingLight, basket, produceStand, tieredStand, stockBox, register, selfCheckout,
-                                  replica, cashier] + shoppers
-        for list in productsByAisle.values { specs += list }
+        let specs: [AssetSpec] = [cart, basket, replica, cashier] + shoppers + mixWallProducts
         var seen = Set<String>()
         return specs.filter { seen.insert($0.file).inserted }
     }
@@ -143,6 +144,8 @@ final class StoreAssets {
     private(set) var isLoaded = false
     private(set) var loadSeconds: Double = 0
     private var prototypes: [String: Entity] = [:]
+    /// The store's zones (MixWall), ready to add to the scene.
+    private(set) var zones: [String: Entity] = [:]
     private(set) var animations: [String: AnimationResource] = [:]
     private(set) var environment: EnvironmentResource?
     private(set) var textures: [String: TextureResource] = [:]
@@ -164,6 +167,16 @@ final class StoreAssets {
             let size = prepared.visualBounds(relativeTo: prepared).extents
             print(String(format: "[Assets] %@/%@ loaded (%.2f × %.2f × %.2f m after fitting)", AssetCatalog.folder, spec.file, size.x, size.y, size.z))
         }
+        for name in AssetCatalog.storeZones {
+            let path = "\(AssetCatalog.folder)/\(AssetCatalog.mixWallFolder)/\(name)"
+            guard let source = await Self.load(path) else { missing.append("\(AssetCatalog.mixWallFolder)/\(name)"); continue }
+            // Placed exactly where the export put it: no fitting, only the hierarchy flattened.
+            let pivot = Entity()
+            pivot.name = name
+            pivot.addChild(source)
+            zones[name] = Self.flattened(pivot)
+        }
+        print("[Assets] \(zones.count) of \(AssetCatalog.storeZones.count) store zones loaded")
         for name in [AssetCatalog.walkAnimation, AssetCatalog.idleAnimation, AssetCatalog.reachAnimation] {
             if let animation = await Self.load("\(AssetCatalog.folder)/\(name)")?.availableAnimations.first {
                 animations[name] = animation

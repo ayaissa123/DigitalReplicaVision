@@ -931,6 +931,8 @@ struct StoreStop {
     let viewerPath: [FloorPoint]
     /// The way they face once there (towards the shelf or counter).
     let viewerFacing: Float
+    /// Farthest the panel may be at this stop, so the shelf in front never covers it.
+    let panelDistance: Float
 }
 
 struct FloorObstacle {
@@ -945,82 +947,28 @@ struct FloorObstacle {
 }
 
 enum StorePath {
-    /// The participant starts just inside the entrance, facing into the store.
-    static let viewerStart = FloorPoint(0.7, 0.3)
-    static let viewerStartFacing: Float = 0
+    /// The participant starts just outside the entrance gate, facing into the store.
+    static let viewerStart = MixWallLayout.viewerStart
+    static let viewerStartFacing = MixWallLayout.viewerStartFacing
     /// Minimum clearance between the participant (and their cart) and shelves,
     /// tables, walls or shoppers.
     static let clearance: Float = 0.5
 
-    /// First person: each stop's last waypoint is where the participant stands,
-    /// far enough back that the cart in front of them stops just short of the
-    /// shelf, and `viewerFacing` turns them to face it.
-    static let stops: [StoreStop] = [
-        // Down the main walkway, then turn left to face the produce table.
-        StoreStop(name: "Fresh Produce", sign: "FRESH PRODUCE",
-                  viewerPath: [FloorPoint(0.7, -6.5)], viewerFacing: degrees(90)),
-        // On down the walkway, left past the bakery, then right to face the dairy fridge.
-        StoreStop(name: "Dairy & Health", sign: "DAIRY & EGGS",
-                  viewerPath: [FloorPoint(0.7, -11.7), FloorPoint(-1.1, -11.7), FloorPoint(-1.1, -12.7)], viewerFacing: 0),
-        // Back out to the walkway, down past frozen, then right to face the snacks shelf.
-        StoreStop(name: "Pantry Snacks", sign: "SNACKS & CONFECTIONERY",
-                  viewerPath: [FloorPoint(0.1, -12.7), FloorPoint(0.1, -22.5)], viewerFacing: degrees(-90)),
-        // On down the walkway, then right to face the beverages shelf.
-        StoreStop(name: "Drinks", sign: "BEVERAGES",
-                  viewerPath: [FloorPoint(0.1, -30.5)], viewerFacing: degrees(-90)),
-        // Down to the checkout counter, facing it.
-        StoreStop(name: "At the Checkout", sign: "CHECKOUT",
-                  viewerPath: [FloorPoint(0.1, -41.2)], viewerFacing: 0),
-    ]
+    /// First person: each stop's last waypoint is where the participant stands
+    /// and `viewerFacing` turns them to face the shelf (their cart stays parked
+    /// beside them while they do). Generated from the MixWall scene.
+    static let stops: [StoreStop] = MixWallLayout.stops
 
-    /// Footprints of everything a path must keep clear of. Shopper boxes cover
-    /// their whole walking range, including stepping aside for the replica.
-    static let obstacles: [FloorObstacle] = {
-        var list = [
-            FloorObstacle(name: "Produce table", minX: -2.65, maxX: -0.75, minZ: -8.2, maxZ: -4.8),
-            FloorObstacle(name: "Peach stand", minX: 1.99, maxX: 3.01, minZ: -3.01, maxZ: -1.99),
-            FloorObstacle(name: "Produce stand", minX: 2.95, maxX: 3.45, minZ: -7.97, maxZ: -5.03),
-            FloorObstacle(name: "Stock boxes", minX: 2.93, maxX: 3.47, minZ: -9.92, maxZ: -8.18),
-            FloorObstacle(name: "Bakery shelf", minX: -2.13, maxX: -1.57, minZ: -11.22, maxZ: -9.78),
-            FloorObstacle(name: "Dairy fridge", minX: -2.85, maxX: -0.85, minZ: -15.16, maxZ: -14.25),
-            FloorObstacle(name: "Dairy divider (front)", minX: -1.9, maxX: -1.8, minZ: -13.7, maxZ: -13.1),
-            FloorObstacle(name: "Dairy divider (back)", minX: -1.9, maxX: -1.8, minZ: -15.9, maxZ: -15.3),
-            FloorObstacle(name: "Frozen shelf", minX: 1.57, maxX: 2.13, minZ: -19.22, maxZ: -17.78),
-            FloorObstacle(name: "Snacks shelf", minX: 1.57, maxX: 2.13, minZ: -23.22, maxZ: -21.78),
-            FloorObstacle(name: "Household shelf", minX: -2.13, maxX: -1.57, minZ: -27.22, maxZ: -25.78),
-            FloorObstacle(name: "Beverages shelf (left)", minX: -2.13, maxX: -1.57, minZ: -31.22, maxZ: -29.78),
-            FloorObstacle(name: "Beverages shelf (right)", minX: 1.57, maxX: 2.13, minZ: -31.22, maxZ: -29.78),
-            FloorObstacle(name: "Personal care shelf", minX: 1.57, maxX: 2.13, minZ: -35.22, maxZ: -33.78),
-            FloorObstacle(name: "Health shelf", minX: 1.57, maxX: 2.13, minZ: -39.22, maxZ: -37.78),
-            FloorObstacle(name: "Checkout counters", minX: -3.3, maxX: 4.8, minZ: -43.35, maxZ: -42.65),
-            FloorObstacle(name: "Checkout counter (model)", minX: -3.8, maxX: 1.0, minZ: -44.23, maxZ: -42.65),
-            FloorObstacle(name: "Self-checkouts", minX: 1.8, maxX: 5.1, minZ: -43.45, maxZ: -42.55),
-            FloorObstacle(name: "Entrance doors", minX: -7.8, maxX: 7.8, minZ: 1.15, maxZ: 1.3),
-            FloorObstacle(name: "Left wall", minX: -7.9, maxX: -7.75, minZ: -47, maxZ: 1.3),
-            FloorObstacle(name: "Right wall", minX: 7.75, maxX: 7.9, minZ: -47, maxZ: 1.3),
-            FloorObstacle(name: "Back wall", minX: -7.8, maxX: 7.8, minZ: -46.9, maxZ: -46.75),
-        ]
-        for (index, z) in [Float(-7), -17, -27, -37].enumerated() {
-            list.append(FloorObstacle(name: "Left outer shelves \(index + 1)", minX: -5.2, maxX: -4.0, minZ: z - 2.75, maxZ: z + 2.75))
-            list.append(FloorObstacle(name: "Right outer shelves \(index + 1)", minX: 4.0, maxX: 5.2, minZ: z - 2.75, maxZ: z + 2.75))
-        }
-        for shopper in shoppers {
-            list.append(FloorObstacle(name: shopper.name, minX: shopper.minX, maxX: shopper.maxX, minZ: shopper.minZ, maxZ: shopper.maxZ))
-        }
-        return list
-    }()
+    /// Footprints of everything a path must keep clear of (MixWall fixtures and
+    /// walls), plus the shoppers' walking boxes.
+    static let obstacles: [FloorObstacle] = MixWallLayout.obstacles + shoppers.map {
+        FloorObstacle(name: $0.name, minX: $0.minX, maxX: $0.maxX, minZ: $0.minZ, maxZ: $0.maxZ)
+    }
 
     /// Background shoppers: spawn spot plus the box their animation stays inside.
     /// buildNPCs() and tick() read their spots from here.
     struct Shopper { let name: String; let spot: FloorPoint; let minX: Float, maxX: Float, minZ: Float, maxZ: Float }
-    static let shoppers: [Shopper] = [
-        Shopper(name: "Shopper_Beverages", spot: FloorPoint(-3.05, -30.5), minX: -3.65, maxX: -2.8, minZ: -32.75, maxZ: -28.0),
-        Shopper(name: "Shopper_Snacks", spot: FloorPoint(-1.25, -26.5), minX: -1.5, maxX: -0.85, minZ: -26.8, maxZ: -26.2),
-        Shopper(name: "Shopper_Checkout", spot: FloorPoint(-2.6, -39), minX: -3.2, maxX: -2.35, minZ: -41.3, maxZ: -36.5),
-        Shopper(name: "Shopper_AtCheckout", spot: FloorPoint(3.4, -42.1), minX: 3.15, maxX: 3.65, minZ: -42.35, maxZ: -41.85),
-        Shopper(name: "Shopper_Produce", spot: FloorPoint(-3.2, -7.5), minX: -3.8, maxX: -2.95, minZ: -8.8, maxZ: -6.0),
-        Shopper(name: "Staff_Restocking", spot: FloorPoint(1.5, -18.5), minX: 1.25, maxX: 1.75, minZ: -18.75, maxZ: -18.25),
-    ]
+    static let shoppers: [Shopper] = MixWallLayout.shoppers
 }
 
 /// Moves the participant's viewpoint (and the cart in front of them) along
@@ -1033,13 +981,17 @@ struct GroceryTripMotion {
         var forward: FloorPoint { FloorPoint(-sin(yaw), -cos(yaw)) }
         var right: FloorPoint { FloorPoint(cos(yaw), -sin(yaw)) }
     }
-    enum Action: Equatable { case turn(Float), walk(FloorPoint) }
+    /// `face` is the last turn of a leg, towards the shelf: the cart stays parked meanwhile.
+    enum Action: Equatable { case turn(Float), face(Float), walk(FloorPoint) }
 
     /// The participant's cart footprint in front of the viewer (largest seated
     /// size), used by the clearance check.
     static let cartNear: Float = 0.30, cartFar: Float = 1.35, cartHalfWidth: Float = 0.30
 
     private(set) var viewer: Pose
+    /// Where the participant left the cart on arriving at a stop, until they walk on.
+    private(set) var parkedAt: Pose?
+    var cartIsParked: Bool { parkedAt != nil }
     private(set) var viewerIsMoving = false
     /// Walking speed this step (m/s); drives the wheels.
     private(set) var viewerSpeed: Float = 0
@@ -1063,9 +1015,10 @@ struct GroceryTripMotion {
 
     /// The participant's cart outline in store coordinates, for clearance checks.
     var cartOutline: [FloorPoint] {
-        stride(from: Self.cartNear, through: Self.cartFar, by: 0.15).flatMap { distance in
+        let pose = parkedAt ?? viewer
+        return stride(from: Self.cartNear, through: Self.cartFar, by: 0.15).flatMap { distance in
             [Float(-1), 0, 1].map { side in
-                viewer.position + viewer.forward * distance + viewer.right * (side * Self.cartHalfWidth)
+                pose.position + pose.forward * distance + pose.right * (side * Self.cartHalfWidth)
             }
         }
     }
@@ -1078,9 +1031,13 @@ struct GroceryTripMotion {
         fadeOpacity = 0
     }
 
-    /// Jumps straight to a stop (debug previews).
-    mutating func place(at stop: StoreStop) {
-        viewer = Pose(position: stop.viewerPath.last ?? viewer.position, yaw: stop.viewerFacing)
+    /// Jumps straight to a stop (debug previews), with the cart parked as on arrival.
+    mutating func place(at stop: StoreStop, from previous: FloorPoint) {
+        let end = stop.viewerPath.last ?? viewer.position
+        let before = stop.viewerPath.count > 1 ? stop.viewerPath[stop.viewerPath.count - 2] : previous
+        let heading = atan2(-(end - before).x, -(end - before).y)
+        viewer = Pose(position: end, yaw: stop.viewerFacing)
+        parkedAt = abs(Self.angleDifference(stop.viewerFacing, heading)) > degrees(1) ? Pose(position: end, yaw: heading) : nil
         actions = []
         from = viewer
     }
@@ -1097,7 +1054,7 @@ struct GroceryTripMotion {
             actions.append(.walk(point))
             position = point; yaw = heading
         }
-        if abs(angleDifference(facing, yaw)) > degrees(1) { actions.append(.turn(facing)) }
+        if abs(angleDifference(facing, yaw)) > degrees(1) { actions.append(.face(facing)) }
         return actions
     }
 
@@ -1129,7 +1086,8 @@ struct GroceryTripMotion {
         viewerIsMoving = true
         elapsed += dt
         switch action {
-        case .turn(let target):
+        case .turn(let target), .face(let target):
+            if case .face = action, parkedAt == nil { parkedAt = from }
             viewerSpeed = 0
             let delta = Self.angleDifference(target, from.yaw)
             switch turnStyle {
@@ -1149,6 +1107,7 @@ struct GroceryTripMotion {
                 if elapsed >= 2 * half { fadeOpacity = 0; advance() }
             }
         case .walk(let target):
+            parkedAt = nil
             let remaining = simd_distance(viewer.position, target)
             let acceleration = SeatedLayout.viewerWalkSpeed / SeatedLayout.walkRampSeconds
             var desired: Float = viewerSpeedCommand ?? SeatedLayout.viewerWalkSpeed
@@ -1499,6 +1458,8 @@ struct ImmersiveExperienceView: View {
     @State private var cartWheels: [(entity: Entity, rest: simd_quatf)] = []
     @State private var wheelAngle: Float = 0
     @State private var cartHint: Entity?
+    /// The cart swinging back in front of the participant after a stop.
+    @State private var cartReturn: (angle: Float, progress: Float)?
     // Hands: who moves the cart, and the participant's grip and push.
     @State private var handInput = HandTrackingInput()
     @State private var pushController = CartPushController()
@@ -1598,8 +1559,17 @@ struct ImmersiveExperienceView: View {
     /// Tallest the panel may be before it splits into pages: the space from
     /// `panelTopMaxDegrees` above eye level down to `overlayLowestDegrees`
     /// below it, minus the buttons and reading controls under the panel.
+    /// How far the panel is: normal or "Move closer", and never behind the shelf at a stop.
+    private var panelDistance: Float {
+        let chosen = isCloser ? SeatedLayout.closerOverlayDistance : SeatedLayout.overlayDistance
+        if case .atStop(let index) = state, StorePath.stops.indices.contains(index) {
+            return min(chosen, StorePath.stops[index].panelDistance)
+        }
+        return chosen
+    }
+
     private var maxPanelHeight: CGFloat {
-        let distance = isCloser ? SeatedLayout.closerOverlayDistance : SeatedLayout.overlayDistance
+        let distance = panelDistance
         let span = distance * (tan(degrees(SeatedLayout.panelTopMaxDegrees)) + tan(degrees(SeatedLayout.overlayLowestDegrees)))
         return CGFloat(span * SeatedLayout.pointsPerMetre) - SeatedLayout.panelToButtonsGap - SeatedLayout.controlsStackHeight
     }
@@ -1609,19 +1579,7 @@ struct ImmersiveExperienceView: View {
             // Normally already done in the window ("Preparing…"); a no-op then.
             await StoreAssets.shared.preload()
             do {
-                try buildStructure()
-                try buildEntrance()
-                try buildProduce()
-                try buildBakery()
-                try buildDairy()
-                try buildFrozen()
-                try buildSnacksAisle()
-                try buildHousehold()
-                try buildBeverages()
-                try buildPersonalCare()
-                try buildHealthAisle()
-                try buildOuterAisles()
-                try buildCheckout()
+                try buildMixWallStore()
                 try buildNPCs()
                 try buildCart()
                 buildVignette()
@@ -1651,8 +1609,7 @@ struct ImmersiveExperienceView: View {
                 content.add(fadeCover)
                 let count = [world,bodyRig,cart].reduce(0) { $0 + entityCount($1) }
                 print(String(format: "[Scenario] Store entity count: %d (%d models loaded in %.2f s)", count, StoreAssets.shared.loadedCount, StoreAssets.shared.loadSeconds))
-                // Raised from 900: 4 more shelf-based zones (~40 named
-                // products each) were added in the Section 4 store expansion.
+                // The MixWall store is a few merged zone meshes, so this stays far below the budget.
                 assert(count < 1400,"Supermarket exceeds entity budget: \(count)")
                 #if DEBUG
                 // Test model beside the start of the store (see StoreAssets.swift).
@@ -1762,632 +1719,68 @@ struct ImmersiveExperienceView: View {
         for entity in [world,bodyRig,cart] { receive(entity) }
     }
 
-    private func packageName(tag: String, type: Int) -> String {
-        switch tag {
-        case "Snacks": return ["SNACK MIX", "CRACKERS", "NUTS", "CRISPS"][type]
-        case "Beverages", "BeveragesR": return ["WATER", "JUICE", "COLA", "TEA"][type]
-        case "Bakery": return ["BREAD", "OATS", "ROLLS", "CRACKERS"][type]
-        case "Frozen": return ["SMOOTHIE", "PIZZA", "ICE CREAM", "PEAS"][type]
-        case "Household": return ["DISH LIQUID", "LAUNDRY", "SURFACE SPRAY", "SPONGES"][type]
-        case "PersonalCare": return ["SHAMPOO", "TISSUES", "DEODORANT", "TOOTHPASTE"][type]
-        case "Health": return ["VITAMINS", "FIRST AID", "SUNSCREEN", "PLASTERS"][type]
-        default: return ["PASTA", "CEREAL", "PASSATA", "RICE"][type]
-        }
-    }
-
-    private func aisleTitle(_ tag: String) -> String {
-        switch tag {
-        case "BeveragesR": return "BEVERAGES"
-        case "PersonalCare": return "PERSONAL CARE"
-        default: return tag.uppercased()
-        }
-    }
-
-    private func buildOuterAisles() throws {
-        let labels = ["PANTRY", "HOUSEHOLD", "BAKERY", "PERSONAL CARE"]
-        let itemNames = [["PASTA", "RICE", "CEREAL", "PASSATA"], ["DISH LIQUID", "PAPER TOWEL", "LAUNDRY", "SPONGES"],
-                         ["WRAPS", "MUFFINS", "CRUMPETS", "BREAD"], ["SHAMPOO", "TOOTHPASTE", "BODY WASH", "TISSUES"]]
-        // One package size per product type so neighbouring stock reads as different goods.
-        let sizes: [SIMD3<Float>] = [[0.17,0.24,0.15], [0.10,0.30,0.08], [0.20,0.14,0.12], [0.13,0.19,0.10]]
-        for side: Float in [-1,1] {
-            for row in 0..<4 {
-                let x = side*4.6, z = Float(-7-row*10)
-                var frame = StoreMesh(), stock = StoreMesh()
-                frame.box([0.7,1.9,5.4],at:[x,0.95,z])
-                for level in 0..<4 {
-                    let y = Float(0.3)+Float(level)*0.42
-                    frame.box([1.15,0.03,5.4],at:[x,y,z])
-                    for face: Float in [-1,1] {
-                        for item in 0..<18 {
-                            let size = sizes[item%4]
-                            stock.box(size,at:[x+face*0.46,y+0.015+size.y/2,z-2.5+Float(item)*0.29],material:UInt32(item%4))
-                        }
-                    }
-                }
-                let name = "OuterAisle_\(Int(side))_\(row)"
-                world.addChild(try frame.entity(name,materials:[Market.material(UIColor(white:0.90,alpha:1))]))
-                world.addChild(try stock.entity(name+"Stock",materials:zip(itemNames[row],[UIColor.systemTeal,.systemOrange,.systemIndigo,.systemRed]).map { Market.material($1,roughness:0.45,texture:ProceduralTexture.packageLabel($0,color:$1)) }))
-                try buildAisleSign(labels[row],x:x,z:z+2.8)
-            }
-        }
-        // High on the right, ahead of the starting point (it used to sit on the start line).
-        let note = Market.text("* Demonstration products and prices",width:1.4,height:0.08,size:0.035,color:.darkGray)
-        note.position = [2.6,2.4,-3.0]; world.addChild(note)
-    }
-
     private func entityCount(_ e: Entity) -> Int { 1 + e.children.reduce(0) { $0 + entityCount($1) } }
 
-    // MARK: - Structure (floor, ceiling, walls, lighting)
+    // MARK: - The store (MixWall)
 
-    private func buildStructure() throws {
+    /// The MixWall supermarket: its zones exactly as exported, indoor lights,
+    /// a glow box for each stop's sign, the shelf items picks come from, and the cashier.
+    private func buildMixWallStore() throws {
         world.name = "SupermarketWorld"
-        var primary = StoreMesh(), secondary = StoreMesh(), grout = StoreMesh()
-        var ceiling = StoreMesh(), channels = StoreMesh(), tubes = StoreMesh()
-        // 40 rows (~48m) to fit the 10-zone layout: entrance, produce,
-        // bakery, dairy, frozen, snacks, household, beverages, personal
-        // care, health, checkout.
-        let rows = 40, columns = 13
-        let roomLength = Float(rows)*1.2
-        let roomCenterZ = 1.2-roomLength/2
-        for row in 0..<rows {
-            for column in 0..<columns {
-                let x = Float(-7.8) + (Float(column) + Float(0.5)) * Float(1.2)
-                let z = Float(1.2) - (Float(row) + Float(0.5)) * Float(1.2)
-                let position = SIMD3<Float>(x,-0.025,z)
-                if (row+column) % 2 == 0 { primary.box([1.18,0.05,1.18],at:position) }
-                else { secondary.box([1.18,0.05,1.18],at:position) }
-                ceiling.box([1.15,0.035,1.15],at:[x,4.1675,z])
+        let assets = StoreAssets.shared
+        for name in AssetCatalog.storeZones {
+            guard let zone = assets.zones[name] else { throw StoreError.missingZone(name) }
+            let copy = zone.clone(recursive:true)
+            if name == "Ceiling" || name == "Signs" {
+                copy.components.set(DynamicLightShadowComponent(castsShadow:false))
             }
-            let z = Float(1.2) - Float(row) * Float(1.2)
-            grout.box([15.6,0.001,0.02],at:[0,0,z])
-            channels.box([15.6,0.02,0.05],at:[0,4.155,z])
-            if row % 2 == 0 { tubes.box([0.04,0.04,1.1],at:[0,4.12,z-0.6]) }
+            world.addChild(copy)
         }
-        for column in 0...columns {
-            let x = Float(-7.8) + Float(column) * Float(1.2)
-            grout.box([0.02,0.001,roomLength],at:[x,0,roomCenterZ])
-            channels.box([0.05,0.02,roomLength],at:[x,4.155,roomCenterZ])
-        }
-        // Porcelain is dielectric, with a low-roughness finish; metalness would darken it.
-        let primaryColor = UIColor(red:0.955,green:0.952,blue:0.945,alpha:1)
-        let secondaryColor = UIColor(red:0.888,green:0.885,blue:0.878,alpha:1)
-        // Subtle procedural speckle instead of a flat fill — see
-        // ProceduralTexture above for why this is generated, not a real image.
-        // Polished porcelain: a light clear-coat gives tiles a slight shine.
-        func floorMaterial(_ color: UIColor) -> PhysicallyBasedMaterial {
-            let texture = StoreAssets.shared.textures[AssetCatalog.floorTexture] ?? ProceduralTexture.speckle(base:color)
-            var material = Market.material(color,roughness:0.28,texture:texture)
-            material.clearcoat = .init(floatLiteral:0.35)
-            material.clearcoatRoughness = .init(floatLiteral:0.15)
-            return material
-        }
-        world.addChild(try primary.entity("PorcelainPrimary",materials:[floorMaterial(primaryColor)]))
-        world.addChild(try secondary.entity("PorcelainSecondary",materials:[floorMaterial(secondaryColor)]))
-        let tiled: [(String,StoreMesh,UIColor,Bool,Float)] = [
-            ("TileGrout",grout,UIColor(red:0.55,green:0.55,blue:0.52,alpha:1),false,0.9),
-            ("CeilingPanels",ceiling,UIColor(red:0.968,green:0.968,blue:0.965,alpha:1),false,0.8),
-            ("CeilingChannels",channels,UIColor(red:0.88,green:0.88,blue:0.88,alpha:1),false,0.7)]
-        for (name,mesh,color,metal,rough) in tiled {
-            let texture = name == "CeilingPanels" ? StoreAssets.shared.textures[AssetCatalog.ceilingTexture] : nil
-            let structure = try mesh.entity(name,materials:[Market.material(color,metallic:metal,roughness:rough,texture:texture)])
-            if name == "CeilingPanels" || name == "CeilingChannels" {
-                structure.components.set(DynamicLightShadowComponent(castsShadow:false))
+        // Even indoor light: a grid of soft point lights under the ceiling and one gentle sun for grounding shadows.
+        for x in stride(from: Float(-12), through: 12, by: 6) {
+            for z in stride(from: Float(-8), through: 8, by: 5.33) {
+                let light = PointLight()
+                light.light.intensity = 2600; light.light.attenuationRadius = 9
+                light.light.color = UIColor(red:1,green:0.985,blue:0.96,alpha:1)
+                light.position = [x, 3.6, z]; world.addChild(light)
             }
-            world.addChild(structure)
         }
-        if let light = StoreAssets.shared.instance(AssetCatalog.ceilingLight) {
-            let drop = light.visualBounds(relativeTo:light).extents.y
-            for row in stride(from: 0, to: rows, by: 2) {
-                let fitting = light.clone(recursive:true)
-                fitting.position = [0, 4.15 - drop, Float(1.2) - Float(row) * Float(1.2) - 0.6]
-                world.addChild(fitting)
-            }
-        } else {
-            world.addChild(try tubes.entity("FluorescentTubes",materials:[Market.material(.white,metallic:true,glow:2.6)]))
-        }
-        for index in 0..<22 {
-            let light = PointLight()
-            light.light.intensity = 1800; light.light.color = UIColor(red:1,green:0.985,blue:0.960,alpha:1); light.light.attenuationRadius = 5.5
-            let z = Float(1.2) - Float(index) * Float(2.2)
-            light.position = SIMD3<Float>(0,4.0,z); world.addChild(light)
-        }
-        let sun = DirectionalLight(); sun.light.intensity = 1600
-        sun.shadow = DirectionalLightComponent.Shadow(shadowProjection:.automatic(maximumDistance:18),depthBias:1)
+        let sun = DirectionalLight(); sun.light.intensity = 1400
+        sun.shadow = DirectionalLightComponent.Shadow(shadowProjection:.automatic(maximumDistance:12),depthBias:1)
         sun.light.color = UIColor(red:1,green:0.980,blue:0.955,alpha:1)
         sun.orientation = simd_quatf(angle:-Float.pi / Float(2),axis:[1,0,0]); world.addChild(sun)
-        for x: Float in [-6.5,6.5] {
-            for z: Float in [0,-22,-44] {
-                let ambient = PointLight(); ambient.light.intensity = 900
-                ambient.light.attenuationRadius = 15; ambient.position = [x,3.8,z]; world.addChild(ambient)
-            }
-        }
-        // Matte painted walls.
-        let wallColor = UIColor(red:0.938,green:0.935,blue:0.928,alpha:1)
-        let wallPaint = Market.material(wallColor,roughness:0.9,texture:StoreAssets.shared.textures[AssetCatalog.wallTexture])
-        for (name,size,position) in [("BackWall",SIMD3<Float>(15.6,4.5,0.05),SIMD3<Float>(0,2.25,1.2-roomLength)),
-                                     ("LeftWall",SIMD3<Float>(0.05,4.5,roomLength),SIMD3<Float>(-7.8,2.25,roomCenterZ)),
-                                     ("RightWall",SIMD3<Float>(0.05,4.5,roomLength),SIMD3<Float>(7.8,2.25,roomCenterZ))] {
-            let wall = ModelEntity(mesh:.generateBox(size:size),materials:[wallPaint])
-            wall.name = name; wall.position = position; world.addChild(wall)
-        }
-        var skirt = StoreMesh()
-        skirt.box([15.6,0.08,0.03],at:[0,0.04,1.25-roomLength]); skirt.box([0.03,0.08,roomLength],at:[-7.75,0.04,roomCenterZ]); skirt.box([0.03,0.08,roomLength],at:[7.75,0.04,roomCenterZ])
-        world.addChild(try skirt.entity("Skirting",materials:[Market.material(UIColor(white:0.35,alpha:1))]))
-        for z: Float in [-9,-18,-27,-36,-45] {
-            let window = Market.box("HighWindow_\(Int(-z))",[0.03,0.7,3.5],[-7.77,3.2,z],.white)
-            window.model?.materials = [Market.material(.white,glow:2.2)]; world.addChild(window)
-            let window2 = Market.box("HighWindowR_\(Int(-z))",[0.03,0.7,3.5],[7.77,3.2,z],.white)
-            window2.model?.materials = [Market.material(.white,glow:2.2)]; world.addChild(window2)
-        }
-    }
-
-    private func buildAisleSign(_ label: String, x: Float, z: Float) throws {
-        let sign = Entity(); sign.position = [x,3.7,z]
-        sign.addChild(Market.box("SignBorder_\(label)",[1.46,0.36,0.04],[0,0,-0.005],.white))
-        let face = Market.box("AisleSign_\(label)",[1.4,0.32,0.045],[0,0,0],Market.green)
-        face.model?.materials = [UnlitMaterial(color:Market.green)]; sign.addChild(face)
-        let text = Market.text(label,width:1.28,height:0.20,size:0.075,color:.white,bold:true)
-        text.position = [-0.64,0.10,0.025]; sign.addChild(text)
-        // Soft halo behind the sign, shown while heading to that stop.
+        // Soft glow around the sign of the stop being walked to (shown by showRoute).
         var haloMaterial = UnlitMaterial(color:UIColor(red:0.55,green:0.90,blue:0.65,alpha:1))
-        haloMaterial.blending = .transparent(opacity:.init(floatLiteral:0.45))
-        let halo = ModelEntity(mesh:.generateBox(size:[1.75,0.62,0.01],cornerRadius:0.08),materials:[haloMaterial])
-        halo.name = "SignHalo_\(label)"; halo.position = [0,0,-0.04]; halo.isEnabled = false
-        sign.addChild(halo)
-        if signHalos[label] == nil { signHalos[label] = halo }
-        var cables = StoreMesh()
-        cables.cylinder(radius:0.005,height:0.3,at:[-0.5,0.32,0])
-        cables.cylinder(radius:0.005,height:0.3,at:[0.5,0.32,0])
-        sign.addChild(try cables.entity("SignCables_\(label)",materials:[Market.material(.darkGray)]))
-        world.addChild(sign)
+        haloMaterial.blending = .transparent(opacity:.init(floatLiteral:0.30))
+        for board in MixWallLayout.signBoards {
+            let size = SIMD3<Float>(board.maxX - board.minX + 0.12, board.maxY - board.minY + 0.12, board.maxZ - board.minZ + 0.12)
+            let halo = ModelEntity(mesh:.generateBox(size:size, cornerRadius:0.04), materials:[haloMaterial])
+            halo.name = "SignHalo_\(board.name)"
+            halo.position = [(board.minX + board.maxX) / 2, (board.minY + board.maxY) / 2, (board.minZ + board.maxZ) / 2]
+            halo.isEnabled = false
+            world.addChild(halo)
+            signHalos[board.name] = halo
+        }
+        // The shelf items each stop's picks come from (taken out of the zone files).
+        for (stop, anchors) in MixWallLayout.pickAnchors.enumerated() {
+            for (index, anchor) in anchors.enumerated() {
+                guard let spec = AssetCatalog.mixWallProduct(anchor.model),
+                      let item = assets.instance(spec, named:"Anchor_\(stop)_\(index)") else { continue }
+                let height = max(item.visualBounds(relativeTo:item).extents.y, 0.001)
+                item.scale = SIMD3<Float>(repeating: anchor.height / height)
+                item.orientation = anchor.orientation
+                item.position = anchor.position
+                products[item.name] = item
+                world.addChild(item)
+            }
+        }
+        let note = Market.text("* Demonstration products and prices",width:1.4,height:0.08,size:0.035,color:.darkGray)
+        note.position = [13.3, 1.55, 3.0]; world.addChild(note)
+        // The cashier stands by the till of the participant's lane.
+        world.addChild(makeShopper(position:[0.0, 0, 4.7], name:"Cashier"))
     }
 
-    // MARK: - Entrance zone
-
-    private func buildEntrance() throws {
-        var glass = Market.material(UIColor(red:0.85,green:0.92,blue:0.98,alpha:1), roughness:0.2)
-        glass.blending = .transparent(opacity: .init(floatLiteral: 0.30))
-        for side: Float in [-1,1] {
-            let door = ModelEntity(mesh:.generateBox(size:[0.95,2.5,0.03]), materials:[glass])
-            door.name = side < 0 ? "DoorLeft" : "DoorRight"
-            door.position = [side*0.48, 1.4, 1.2]
-            world.addChild(door); doors.append(door)
-        }
-        var frame = StoreMesh()
-        frame.box([0.06,2.6,0.08],at:[-1.0,1.35,1.2]); frame.box([0.06,2.6,0.08],at:[1.0,1.35,1.2])
-        frame.box([2.0,0.08,0.08],at:[0,2.64,1.2])
-        world.addChild(try frame.entity("DoorFrame",materials:[Market.material(UIColor(white:0.30,alpha:1))]))
-        world.addChild(Market.box("DoorMat",[1.6,0.005,0.9],[0,0.003,1.6],UIColor(white:0.25,alpha:1)))
-        world.addChild(Market.box("WelcomeMat",[2.0,0.006,1.5],[0,0.004,2.6],UIColor(red:0.86,green:0.84,blue:0.80,alpha:1)))
-        let welcome = Entity(); welcome.position = [0,2.9,1.2]
-        welcome.addChild(Market.box("WelcomeBorder",[1.2,0.28,0.03],[0,0,-0.005],Market.green))
-        welcome.addChild(Market.box("WelcomeSign",[1.14,0.24,0.035],[0,0,0],.white))
-        let welcomeText = Market.text("WELCOME",width:1.0,height:0.16,size:0.075,color:Market.green,bold:true)
-        welcomeText.position = [-0.5,0.08,0.02]; welcome.addChild(welcomeText)
-        world.addChild(welcome)
-        var bay = StoreMesh()
-        for index in 0..<4 { bay.box([0.5,0.9,0.4],at:[-3.2,0.45,2.0-Float(index)*0.12]) }
-        world.addChild(try bay.entity("TrolleyBay",materials:[Market.material(UIColor(white:0.55,alpha:1))]))
-        var baskets = StoreMesh()
-        for index in 0..<5 { baskets.box([0.32,0.05+Float(index)*0.07,0.24],at:[3.2,0.03+Float(index)*0.035,2.0]) }
-        world.addChild(try baskets.entity("BasketStand",materials:[Market.material(Market.green)]))
-    }
-
-    // MARK: - Produce section (Step 0 hero: an apple)
-
-    private func buildProduce() throws {
-        let previous = Set(world.children.map(\.id))
-        let z: Float = -6.5
-        var caseFrame = StoreMesh()
-        caseFrame.box([0.06,1.15,3.4],at:[-2.0,0.6,z]); caseFrame.box([1.9,0.06,3.4],at:[-1.05,1.18,z])
-        let produceCase = try caseFrame.entity("ProduceCase",materials:[Market.material(UIColor(white:0.85,alpha:1))])
-        addGroundingShadow(to: produceCase); world.addChild(produceCase)
-        world.addChild(Market.box("ProduceLiner",[1.8,0.02,3.3],[-1.05,0.96,z],UIColor(red:0.24,green:0.55,blue:0.22,alpha:1)))
-        world.addChild(Market.box("MistPlane",[1.8,0.01,3.3],[-1.05,1.5,z],UIColor(white:1,alpha:0.12)))
-
-        let assets = StoreAssets.shared
-        func pile(_ name: String, colors: [UIColor], count: Int, radius: Float, spreadZ: Float, xBase: Float, model: AssetSpec? = nil) throws {
-            if assets.has(AssetCatalog.crate) {
-                let crate = assets.instance(AssetCatalog.crate, named:"\(name)Crate")!
-                crate.position = [xBase + radius*2.25, 0.965, z + spreadZ - radius*0.3]
-                addGroundingShadow(to: crate); world.addChild(crate)
-            }
-            if let model, assets.has(model) {
-                let group = Entity(); group.name = name
-                for index in 0..<count {
-                    let row = index % 4, layer = index / 4
-                    let item = assets.instance(model)!
-                    item.position = [xBase + Float(row)*(radius*1.5), Float(0.98) + Float(layer)*radius*1.5 - radius, z + spreadZ - Float(layer)*radius*0.4]
-                    item.orientation = simd_quatf(angle:.pi * jitter(index &* 13 &+ count),axis:[0,1,0])
-                    group.addChild(item)
-                }
-                world.addChild(group)
-                return
-            }
-            var mesh = StoreMesh()
-            for index in 0..<count {
-                let row = index % 4, layer = index / 4
-                let x = xBase + Float(row)*(radius*1.5)
-                let y = Float(0.98) + Float(layer)*radius*1.5
-                let iz = z + spreadZ - Float(layer)*radius*0.4
-                mesh.sphere(radius: radius, at: [x,y,iz], material: UInt32(index % colors.count))
-            }
-            world.addChild(try mesh.entity(name, materials: colors.map { Market.material($0) }))
-        }
-        try pile("AppleDisplay", colors:[UIColor(red:0.85,green:0.12,blue:0.10,alpha:1),UIColor(red:0.20,green:0.72,blue:0.18,alpha:1)], count:11, radius:0.06, spreadZ:-1.4, xBase:-1.85, model:AssetCatalog.apple)
-        try pile("OrangeDisplay", colors:[UIColor(red:0.95,green:0.52,blue:0.08,alpha:1)], count:10, radius:0.065, spreadZ:-0.5, xBase:-1.85, model:AssetCatalog.orange)
-        try pile("TomatoDisplay", colors:[UIColor(red:0.88,green:0.15,blue:0.10,alpha:1)], count:9, radius:0.04, spreadZ:0.4, xBase:-1.85, model:AssetCatalog.tomato)
-        try pile("BroccoliDisplay", colors:[UIColor(red:0.15,green:0.55,blue:0.15,alpha:1)], count:6, radius:0.07, spreadZ:1.2, xBase:-1.85, model:AssetCatalog.broccoli)
-
-        if assets.has(AssetCatalog.banana) {
-            let bananas = Entity(); bananas.name = "BananaDisplay"
-            for index in 0..<8 {
-                let banana = assets.instance(AssetCatalog.banana)!
-                banana.position = [Float(-2.1)+Float(index%4)*0.09, 0.97, z-1.55-Float(index/4)*0.1]
-                banana.orientation = simd_quatf(angle:.pi/2 + 0.3 * jitter(index &* 5), axis:[0,1,0])
-                bananas.addChild(banana)
-            }
-            world.addChild(bananas)
-        } else {
-            var bananas = StoreMesh()
-            for index in 0..<8 {
-                bananas.cylinder(radius:0.022, height:0.16, at:[Float(-2.1)+Float(index%4)*0.09, 1.0, z-1.9-Float(index/4)*0.1])
-            }
-            world.addChild(try bananas.entity("BananaDisplay", materials:[Market.material(UIColor(red:0.98,green:0.88,blue:0.10,alpha:1))]))
-        }
-
-        var carrotsAndCaps = StoreMesh()
-        for index in 0..<8 { carrotsAndCaps.cylinder(radius:0.012,height:0.15,at:[Float(-1.9)+Float(index)*0.045,0.98,z+0.85]) }
-        for index in 0..<6 {
-            let colors: UInt32 = UInt32(index % 3)
-            carrotsAndCaps.box([0.07,0.08,0.07],at:[Float(-2.0)+Float(index)*0.08,1.0,z+1.9], material: colors)
-        }
-        world.addChild(try carrotsAndCaps.entity("CarrotCapsicum", materials:[
-            Market.material(UIColor(red:0.90,green:0.50,blue:0.10,alpha:1)),
-            Market.material(UIColor(red:0.85,green:0.15,blue:0.12,alpha:1)),
-            Market.material(UIColor(red:0.95,green:0.80,blue:0.10,alpha:1))]))
-
-        if assets.has(AssetCatalog.lettuce) {
-            let heads = Entity(); heads.name = "LettuceDisplay"
-            for index in 0..<4 {
-                let head = assets.instance(AssetCatalog.lettuce)!
-                head.position = [Float(-1.95)+Float(index)*0.16, 0.96, z+1.5]
-                head.orientation = simd_quatf(angle:.pi * jitter(index &* 9), axis:[0,1,0])
-                heads.addChild(head)
-            }
-            world.addChild(heads)
-        } else {
-            var lettuce = StoreMesh()
-            for index in 0..<4 { lettuce.cylinder(radius:0.09,height:0.03,at:[Float(-1.9)+Float(index)*0.11,0.97,z+2.6]) }
-            world.addChild(try lettuce.entity("LettuceDisplay", materials:[Market.material(UIColor(red:0.35,green:0.62,blue:0.25,alpha:1))]))
-        }
-
-        let tag = Market.text("FRESH APPLES", width:0.3, height:0.05, size:0.028, color: Market.green, bold:true)
-        let tagBg = Market.box("PriceTag",[0.32,0.07,0.008],[-1.85,1.32,z-1.4],.white)
-        tag.position = [-0.15,0.02,0.006]; tagBg.addChild(tag)
-        world.addChild(tagBg)
-
-        // These named candidates are selected at runtime by FoundationModels
-        // from the participant's relevant profile evidence.
-        // The picked items use their real models when available (base on the display).
-        func hero(_ name: String, model: AssetSpec, placeholder: () -> ModelEntity, at position: SIMD3<Float>, baseOffset: Float, color: UIColor) {
-            let item: Entity
-            if let loaded = assets.instance(model, named:name) {
-                loaded.position = position - [0, baseOffset, 0]; item = loaded
-            } else {
-                let shape = placeholder(); shape.name = name; shape.position = position
-                originalColors[name] = color; item = shape
-            }
-            products[name] = item; world.addChild(item)
-        }
-        let appleColor = UIColor(red:0.85,green:0.12,blue:0.10,alpha:1)
-        hero("HeroProduct_0_Apple", model:AssetCatalog.apple, placeholder:{ ModelEntity(mesh:.generateSphere(radius:0.062), materials:[Market.material(appleColor)]) },
-             at:[-1.7,1.14,z-1.35], baseOffset:0.062, color:appleColor)
-        let orangeColor = UIColor(red:0.95,green:0.52,blue:0.08,alpha:1)
-        hero("HeroProduct_0_Orange", model:AssetCatalog.orange, placeholder:{ ModelEntity(mesh:.generateSphere(radius:0.065), materials:[Market.material(orangeColor)]) },
-             at:[-1.7,1.14,z-0.45], baseOffset:0.065, color:orangeColor)
-        let bananaColor = UIColor(red:0.98,green:0.88,blue:0.10,alpha:1)
-        hero("HeroProduct_0_Banana", model:AssetCatalog.banana, placeholder:{ ModelEntity(mesh:.generateCylinder(height:0.16,radius:0.022), materials:[Market.material(bananaColor)]) },
-             at:[-1.7,1.06,z-1.85], baseOffset:0.022, color:bananaColor)
-
-        for child in world.children where !previous.contains(child.id) { child.position.x -= 0.65 }
-
-        // Right-hand side: produce stand, stock boxes and a peach stand (clear of the path; see StorePath.obstacles).
-        if let stand = assets.instance(AssetCatalog.produceStand, named:"ProduceStand") {
-            stand.position = [3.2, 0, z]
-            addGroundingShadow(to: stand); world.addChild(stand)
-        }
-        for (index, spot) in [SIMD3<Float>(3.2, 0, -8.6), [3.2, 0, -9.5], [3.2, 0.24, -8.6]].enumerated() {
-            guard let box = assets.instance(AssetCatalog.stockBox, named:"StockBox_\(index)") else { break }
-            box.position = spot
-            if spot.y == 0 { addGroundingShadow(to: box) }
-            world.addChild(box)
-        }
-        if let stand = assets.instance(AssetCatalog.tieredStand, named:"PeachStand") {
-            let centre = SIMD3<Float>(2.5, 0, -2.5)
-            stand.position = centre
-            addGroundingShadow(to: stand); world.addChild(stand)
-            if assets.has(AssetCatalog.peach) {
-                let peaches = Entity(); peaches.name = "PeachDisplay"
-                // Tier tops measured from the stand model: height, ring radius, number of peaches.
-                let tiers: [(height: Float, radius: Float, count: Int)] = [(0.268, 0.42, 14), (0.495, 0.24, 8), (0.687, 0, 1)]
-                for tier in tiers {
-                    for index in 0..<tier.count {
-                        let angle = Float(index) / Float(tier.count) * 2 * .pi
-                        let peach = assets.instance(AssetCatalog.peach)!
-                        peach.position = centre + [tier.radius * cos(angle), tier.height, tier.radius * sin(angle)]
-                        peach.orientation = simd_quatf(angle:.pi * jitter(index &* 7 &+ tier.count), axis:[0,1,0])
-                        peaches.addChild(peach)
-                    }
-                }
-                world.addChild(peaches)
-            }
-        }
-        try buildAisleSign("FRESH PRODUCE", x:0, z:z)
-    }
-
-    // MARK: - Dairy (Step 1 hero: a milk carton)
-
-    private func buildDairy() throws {
-        let z: Float = -14.5
-        let assets = StoreAssets.shared
-        // The fridge model sits 0.25 m further back than the placeholder so the cart stays clear of its front.
-        let fridgeModel = assets.instance(AssetCatalog.fridge, named:"DairyFridge")
-        let shelfZ = z - 0.25 - AssetCatalog.fridgeDepth / 2 + 0.22
-        if let fridge = fridgeModel {
-            fridge.position = [-1.85,0,z-0.25]
-            addGroundingShadow(to: fridge); world.addChild(fridge)
-        } else {
-            var cabinet = StoreMesh()
-            cabinet.box([0.06,2.4,0.5],at:[-1.85,1.2,z-1.1]); cabinet.box([0.06,2.4,0.5],at:[-1.85,1.2,z+1.1])
-            cabinet.box([1.9,2.4,0.02],at:[-1.85,1.2,z])
-            let frame = try cabinet.entity("DairyCabinetFrame",materials:[Market.material(UIColor(white:0.82,alpha:1))])
-            addGroundingShadow(to: frame); world.addChild(frame)
-            var glass = Market.material(UIColor(red:0.85,green:0.93,blue:0.96,alpha:1), roughness:0.2)
-            glass.blending = .transparent(opacity: .init(floatLiteral:0.22))
-            let door = ModelEntity(mesh:.generateBox(size:[1.85,2.3,0.02]), materials:[glass])
-            door.position = [-1.83,1.2,z]; world.addChild(door)
-        }
-        let dairyModels = [AssetCatalog.milk, AssetCatalog.yoghurt, AssetCatalog.cheese]
-        let coolGlow = PointLight(); coolGlow.light.color = UIColor(red:0.80,green:0.90,blue:1.0,alpha:1)
-        coolGlow.light.intensity = 400; coolGlow.light.attenuationRadius = 2.2; coolGlow.position = [-1.7,1.6,z]
-        world.addChild(coolGlow)
-
-        // The model fridge has 2 real shelves; the placeholder 4 boards. 6 products each (models count against the entity budget).
-        let boardHeights = fridgeModel == nil ? (0..<4).map { Float(0.35) + Float($0) * Float(0.6) } : AssetCatalog.fridgeShelfHeights
-        for (board, y) in boardHeights.enumerated() {
-            if fridgeModel == nil {
-                world.addChild(Market.box("DairyBoard\(board)",[1.7,0.02,0.4],[-1.75,y,z],UIColor(white:0.94,alpha:1)))
-            }
-            var items = StoreMesh()
-            let colors: [UIColor] = [.white, UIColor(red:0.92,green:0.95,blue:0.75,alpha:1), UIColor(red:0.95,green:0.85,blue:0.35,alpha:1)]
-            let itemZ = fridgeModel == nil ? z : shelfZ
-            for column in 0..<6 {
-                let x = fridgeModel == nil ? Float(-2.35) + Float(column)*Float(0.22) : Float(-2.55) + Float(column)*Float(0.28)
-                let type = (board+column) % 3
-                if let model = assets.instance(dairyModels[type]) {
-                    model.position = [x,y,itemZ]; model.orientation = simd_quatf(angle:degrees(5)*jitter(board &* 11 &+ column),axis:[0,1,0])
-                    world.addChild(model); continue
-                }
-                if type == 0 { items.box([0.07,0.22,0.07],at:[x,y+0.11,z],material:0) }
-                else if type == 1 { items.cylinder(radius:0.045,height:0.09,at:[x,y+0.045,z],material:1) }
-                else { items.box([0.09,0.05,0.09],at:[x,y+0.025,z],material:2) }
-            }
-            // Empty when every item on this shelf is a real model (an empty mesh cannot be built).
-            if !items.vertices.isEmpty {
-                world.addChild(try items.entity("DairyItems\(board)",materials: colors.map { Market.material($0) }))
-            }
-        }
-
-        // Named prediction candidates — see the matching comment in buildProduce().
-        func hero(_ name: String, model: AssetSpec, placeholder: () -> ModelEntity, at position: SIMD3<Float>, halfHeight: Float, color: UIColor) {
-            let item: Entity
-            if let loaded = assets.instance(model, named:name) {
-                loaded.position = position - [0, halfHeight, 0]; item = loaded
-            } else {
-                let shape = placeholder(); shape.name = name; shape.position = position
-                originalColors[name] = color; item = shape
-            }
-            products[name] = item; world.addChild(item)
-        }
-        hero("HeroProduct_1_Milk", model:AssetCatalog.milk, placeholder:{
-            let milk = ModelEntity(mesh:.generateBox(size:[0.07,0.22,0.07]), materials:[Market.material(.white)])
-            let label = ModelEntity(mesh:.generateBox(size:[0.072,0.10,0.001]), materials:[Market.material(UIColor(red:0.10,green:0.30,blue:0.75,alpha:1))])
-            label.position = [0,0.02,0.036]; milk.addChild(label)
-            return milk
-        }, at: fridgeModel == nil ? [-1.75,1.06,z] : [-1.75, AssetCatalog.fridgeShelfHeights[1] + 0.11, shelfZ + 0.1], halfHeight:0.11, color:.white)
-        let cheeseColor = UIColor(red:0.95,green:0.85,blue:0.35,alpha:1)
-        hero("HeroProduct_1_Cheese", model:AssetCatalog.cheese, placeholder:{ ModelEntity(mesh:.generateBox(size:[0.09,0.05,0.09]), materials:[Market.material(cheeseColor)]) },
-             at: fridgeModel == nil ? [-1.75,0.63,z] : [-2.05, AssetCatalog.fridgeShelfHeights[1] + 0.025, shelfZ + 0.1], halfHeight:0.025, color:cheeseColor)
-        let yoghurtColor = UIColor(red:0.92,green:0.95,blue:0.75,alpha:1)
-        hero("HeroProduct_1_Yoghurt", model:AssetCatalog.yoghurt, placeholder:{ ModelEntity(mesh:.generateCylinder(height:0.09,radius:0.045), materials:[Market.material(yoghurtColor)]) },
-             at: fridgeModel == nil ? [-1.75,1.63,z] : [-1.45, AssetCatalog.fridgeShelfHeights[1] + 0.045, shelfZ + 0.1], halfHeight:0.045, color:yoghurtColor)
-
-        try buildAisleSign("DAIRY & EGGS", x:-1.75, z:z)
-    }
-
-    // MARK: - Bakery (visual zone only — not tied to an AI step)
-
-    private func buildBakery() throws {
-        try buildShelfUnit(side:"Left", tag:"Bakery", x:-1.85, z:-10.5)
-        try buildAisleSign("BAKERY", x:-1.85, z:-10.5)
-    }
-
-    // MARK: - Snacks aisle (Step 2 hero: reuses the shelving system below)
-
-    private func buildSnacksAisle() throws {
-        try buildShelfUnit(side:"Right", tag:"Snacks", x:1.85, z:-22.5)
-        try buildAisleSign("SNACKS & CONFECTIONERY", x:1.85, z:-22.5)
-        // Named products in this shelf form the prediction catalogue.
-    }
-
-    // MARK: - Frozen (visual zone only — not tied to an AI step)
-
-    private func buildFrozen() throws {
-        try buildShelfUnit(side:"Right", tag:"Frozen", x:1.85, z:-18.5)
-        try buildAisleSign("FROZEN", x:1.85, z:-18.5)
-    }
-
-    // MARK: - Household (visual zone only — not tied to an AI step)
-
-    private func buildHousehold() throws {
-        try buildShelfUnit(side:"Left", tag:"Household", x:-1.85, z:-26.5)
-        try buildAisleSign("HOUSEHOLD", x:-1.85, z:-26.5)
-    }
-
-    // MARK: - Beverages (Step 3 hero: reuses the shelving system below)
-
-    private func buildBeverages() throws {
-        try buildShelfUnit(side:"Left", tag:"Beverages", x:-1.85, z:-30.5)
-        try buildShelfUnit(side:"Right", tag:"BeveragesR", x:1.85, z:-30.5)
-        try buildAisleSign("BEVERAGES", x:0, z:-30.5)
-        // Named products in this shelf form the prediction catalogue.
-    }
-
-    // MARK: - Personal Care (visual zone only — not tied to an AI step)
-
-    private func buildPersonalCare() throws {
-        try buildShelfUnit(side:"Right", tag:"PersonalCare", x:1.85, z:-34.5)
-        try buildAisleSign("PERSONAL CARE", x:1.85, z:-34.5)
-    }
-
-    // MARK: - Health & Wellness (visual zone only — not tied to an AI step)
-
-    private func buildHealthAisle() throws {
-        try buildShelfUnit(side:"Right", tag:"Health", x:1.85, z:-38.5)
-        try buildAisleSign("HEALTH & WELLNESS", x:1.85, z:-38.5)
-    }
-
-    /// Generalised version of the previous file's single shelving builder:
-    /// frame + boards + rails (batched) with individually-named per-column
-    /// products so one column can be designated a step's hero product.
-    private func buildShelfUnit(side: String, tag: String, x: Float, z: Float) throws {
-        let shelf = Entity(); shelf.name = "\(tag)Shelf"; shelf.position = [x,0,z]
-        let angle = side == "Left" ? Float.pi / Float(2) : -Float.pi / Float(2)
-        shelf.orientation = simd_quatf(angle:angle,axis:[0,1,0])
-        var frame = StoreMesh(), rails = StoreMesh()
-        let assets = StoreAssets.shared
-        let shelfModel = assets.instance(AssetCatalog.shelf, named:"\(tag)Frame")
-        if let shelfModel {
-            shelfModel.components.set(GroundingShadowComponent(castsShadow:true))
-            shelf.addChild(shelfModel)
-        } else {
-            frame.box([0.04,2.2,0.55],at:[-0.72,1.1,0]); frame.box([0.04,2.2,0.55],at:[0.72,1.1,0])
-            frame.box([1.44,2.2,0.02],at:[0,1.1,-0.265])
-            let frameColor = UIColor(red:0.808,green:0.800,blue:0.792,alpha:1)
-            shelf.addChild(try frame.entity("\(tag)Frame",materials:[Market.material(frameColor,roughness:0.5,texture:ProceduralTexture.brushedMetal(base:frameColor))]))
-        }
-        let productModels = AssetCatalog.productsByAisle[tag] ?? AssetCatalog.productsByAisle["Pantry"]!
-        // The model shelf has its own levels and width; the placeholder 5 full boards of 8 products, 1.44 m long.
-        let boards = shelfModel == nil ? 5 : AssetCatalog.shelfBoardHeights.count
-        let columns = shelfModel == nil ? 8 : AssetCatalog.shelfColumns
-        let spacing: Float = shelfModel == nil ? 0.18 : 0.20
-        let length = shelfModel == nil ? Float(1.44) : AssetCatalog.shelfLength
-        for board in 0..<boards {
-            let y = shelfModel == nil ? Float(0.25) + Float(board) * Float(0.4) : AssetCatalog.shelfBoardHeights[board]
-            if shelfModel == nil {
-                shelf.addChild(Market.box("\(tag)Board\(board)",[1.44,0.025,0.52],[0,y,0],UIColor(white:0.972,alpha:1)))
-            }
-            rails.box([length,0.035,0.015],at:[0,y,0.267])
-            let price = Market.text("\(aisleTitle(tag))  ·  \(["$2.50", "$3.50", "$4.20", "$1.90", "$5.00"][board])*",width:1.2,height:0.028,size:0.024,color:.darkGray)
-            price.position = [-length/2 + 0.12,y+0.014,0.278]; shelf.addChild(price)
-            for column in 0..<columns {
-                let type = (board*7+column) % 4
-                let palettes: [[UIColor]] = [[.systemBlue,.systemGreen,.systemRed,.systemOrange],
-                    [.systemYellow,.systemPurple,.systemIndigo,.systemTeal],[.systemRed,.systemOrange,.systemGreen],[.systemPink,.systemMint,.systemCyan]]
-                let palette = palettes[type]; let color = palette[(board+column) % palette.count]
-                let heights: [Float] = [0.220,0.155,0.115,0.095]
-                let widths: [Float] = [0.055,0.115,0.085,0.090]
-                let depths: [Float] = [0.055,0.075,0.085,0.035]
-                let h = heights[type], w = widths[type], d = depths[type]
-                var mesh = StoreMesh()
-                if type == 0 {
-                    mesh.cylinder(radius:w/Float(2),height:h*Float(0.8),at:[0,h*Float(0.4),0])
-                    mesh.cylinder(radius:w*Float(0.28),height:h*Float(0.2),at:[0,h*Float(0.9),0])
-                } else if type == 2 { mesh.cylinder(radius:w/Float(2),height:h,at:[0,h/Float(2),0]) }
-                else { mesh.box([w,h,d],at:[0,h/Float(2),0]) }
-                mesh.box([w*Float(0.8),h*Float(0.45),0.001],at:[0,h*Float(0.52),d/Float(2)+0.001],material:1)
-                let name = "Product_\(tag)_\(board)_\(column)"
-                let px = -Float(columns - 1) * spacing / 2 + Float(column) * spacing
-                if let model = assets.instance(productModels[type], named:name) {
-                    // Real models get small natural variations in position and turn (every spot is filled).
-                    let seed = (tag.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) &* 31 &+ board &* 7 &+ column
-                    // The model shelf's measured heights are the board tops; the placeholder's are board centres.
-                    model.position = [px + jitter(seed &+ 1) * 0.015, y + (shelfModel == nil ? 0.014 : 0.002), 0.08 + jitter(seed &+ 2) * 0.01]
-                    model.orientation = simd_quatf(angle:degrees(4) * jitter(seed &+ 3),axis:[0,1,0])
-                    products[name] = model; shelf.addChild(model)
-                    continue
-                }
-                let label = color.blendedWithWhite()
-                let labelText = packageName(tag: tag, type: type)
-                let product = try mesh.entity(name,materials:[Market.material(color,roughness:0.4),Market.material(label,texture:ProceduralTexture.packageLabel(labelText, color:color))])
-                product.position = [px,y+0.014,0.08]
-                if column % 5 == 0 { product.orientation = simd_quatf(angle:Float(4)*Float.pi/Float(180),axis:[0,1,0]) }
-                products[name] = product; originalColors[name] = color; shelf.addChild(product)
-            }
-        }
-        shelf.addChild(try rails.entity("\(tag)PriceRails",materials:[Market.material(UIColor(white:0.94,alpha:1))]))
-        world.addChild(shelf)
-    }
-
-    // MARK: - Checkout (Step 4 — no new grab, just the summary)
-
-    private func buildCheckout() throws {
-        let z: Float = -43
-        let assets = StoreAssets.shared
-        if let counter = assets.instance(AssetCatalog.checkout, named:"CheckoutCounter") {
-            // One staffed lane: its belt (front half of the model, towards +X) runs under the
-            // participant's items at z -43; the front edge stays at -42.65 like the old counters.
-            counter.position = [-1.4, 0, -43.44]
-            addGroundingShadow(to: counter); world.addChild(counter)
-            for (index, x) in [Float(2.6), 4.3].enumerated() {
-                if let kiosk = assets.instance(AssetCatalog.selfCheckout, named:"SelfCheckout_\(index)") {
-                    kiosk.position = [x, 0, z]
-                    addGroundingShadow(to: kiosk); world.addChild(kiosk)
-                }
-            }
-            world.addChild(makeShopper(position:[-2.4,0,z-1.6],name:"Cashier"))
-            try buildAisleSign("CHECKOUT", x:0, z:z-2)
-            return
-        }
-        if assets.has(AssetCatalog.checkout) {
-            for index in 0..<4 {
-                let counter = assets.instance(AssetCatalog.checkout, named:"CheckoutCounter_\(index)")!
-                counter.position = [Float(-2.4) + Float(index)*Float(1.8), 0, z]
-                addGroundingShadow(to: counter); world.addChild(counter)
-            }
-        } else {
-            var counters = StoreMesh(), belts = StoreMesh()
-            for index in 0..<4 {
-                let x = Float(-2.4) + Float(index)*Float(1.8)
-                counters.box([1.8,0.95,0.65],at:[x,0.475,z])
-                belts.box([1.6,0.02,0.42],at:[x,0.96,z])
-            }
-            let counterEntity = try counters.entity("CheckoutCounters",materials:[Market.material(UIColor(white:0.78,alpha:1))])
-            addGroundingShadow(to: counterEntity); world.addChild(counterEntity)
-            world.addChild(try belts.entity("ConveyorBelts",materials:[Market.material(UIColor(white:0.25,alpha:1))]))
-        }
-        for index in 0..<4 where !assets.has(AssetCatalog.checkout) {
-            let x = Float(-2.4) + Float(index)*Float(1.8)
-            // Terminals at the lane's left end: the centre lane's sat behind the END/FINISH buttons.
-            // Other lanes get a cash register; the participant's lane (1) keeps the small terminal so the belt stays visible.
-            if index != 1, let register = assets.instance(AssetCatalog.register, named:"Register_\(index)") {
-                register.position = [x-0.65, 0.95, z+0.1]
-                world.addChild(register)
-            } else {
-                world.addChild(Market.box("PaymentTerminal_\(index)",[0.14,0.07,0.19],[x-0.65,1.02,z+0.15],.darkGray))
-            }
-        }
-        var kiosks = StoreMesh()
-        for index in 0..<2 {
-            let x = Float(3.6) + Float(index)*Float(0.9)
-            kiosks.box([0.6,1.1,0.5],at:[x,0.55,z])
-            kiosks.box([0.35,0.22,0.03],at:[x,1.25,z+0.24])
-        }
-        world.addChild(try kiosks.entity("SelfCheckoutKiosks",materials:[Market.material(UIColor(white:0.60,alpha:1)),Market.material(UIColor(red:0.15,green:0.55,blue:0.85,alpha:1))]))
-        world.addChild(makeShopper(position:[-2.4,0,z-1.2],name:"Cashier"))
-        try buildAisleSign("CHECKOUT", x:0, z:z-2)
-    }
+    private enum StoreError: Error { case missingZone(String) }
 
     private func makeShopper(position: SIMD3<Float>, name: String) -> Entity {
         let root = Entity(); root.name = name; root.position = position
@@ -2606,6 +1999,43 @@ struct ImmersiveExperienceView: View {
         }
     }
 
+    /// At a stop the cart stays where it was (beside the participant once they turn
+    /// to the shelf); when they walk on it swings back in front of them.
+    private func updateCartParking(_ dt: Float) {
+        if motion.cartIsParked {
+            if cart.parent !== world { cart.setParent(world, preservingWorldTransform:true); cartReturn = nil }
+            return
+        }
+        if cart.parent === world {
+            cart.setParent(rig, preservingWorldTransform:true)
+            // The parked cart is the cart's usual place turned about the participant: undo that turn.
+            let q = cart.orientation
+            var angle = 2 * atan2(q.imag.y, q.real)
+            if angle > .pi { angle -= 2 * .pi }
+            if angle < -.pi { angle += 2 * .pi }
+            cartReturn = (angle, 0)
+        }
+        guard let swing = cartReturn else { return }
+        let duration = max(0.35, abs(swing.angle) / degrees(150))
+        let progress = min(1, swing.progress + dt / duration)
+        let eased = progress * progress * (3 - 2 * progress)
+        let turn = simd_quatf(angle: swing.angle * (1 - eased), axis: [0,1,0])
+        let pivot = SIMD3<Float>(viewerEye.x, 0, viewerEye.z)
+        cart.orientation = turn
+        cart.position = pivot + turn.act(cartRestPosition() - pivot)
+        cartReturn = progress >= 1 ? nil : (swing.angle, progress)
+    }
+
+    /// The cart's place in front of the seated participant (rig coordinates).
+    private func cartRestPosition() -> SIMD3<Float> {
+        var drop = SeatedLayout.cartHandleDropBelowEye, forward = SeatedLayout.cartHandleForwardFromEye
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--preview-cart-in-view") { drop = 0.30; forward = 0.95 }
+        #endif
+        let handle = SIMD3<Float>(viewerEye.x, viewerEye.y - drop, viewerEye.z - forward)
+        return handle - cartHandleLocal * cart.scale.x
+    }
+
     /// Keeps the cart handle at seated hand height in front of the participant.
     /// The cart is scaled evenly (never squashed) so its wheels stay on the floor,
     /// unless SeatedLayout.cartKeepsRealSize is on.
@@ -2618,9 +2048,11 @@ struct ImmersiveExperienceView: View {
         #endif
         let handleHeight = viewerEye.y - drop
         let scale = SeatedLayout.cartKeepsRealSize ? 1 : max(0.4, handleHeight / cartHandleLocal.y)
-        cart.scale = SIMD3<Float>(repeating:scale)
         let handle = SIMD3<Float>(viewerEye.x, handleHeight, viewerEye.z - forward)
-        cart.position = handle - cartHandleLocal * scale
+        if cart.parent !== world {                      // a parked cart stays where it is
+            cart.scale = SIMD3<Float>(repeating:scale)
+            cart.position = handle - cartHandleLocal * scale
+        }
         if let cartHint {
             cartHint.position = handle + [0, 0.10, -0.12]
             cartHint.orientation = facing(from: cartHint.position)
@@ -2754,7 +2186,7 @@ struct ImmersiveExperienceView: View {
     private func positionOverlay() {
         guard let overlay else { return }
         let metresPerPoint = 1 / SeatedLayout.pointsPerMetre
-        let distance = isCloser ? SeatedLayout.closerOverlayDistance : SeatedLayout.overlayDistance
+        let distance = panelDistance
         let panelHeight = Float(overlayPanelHeight) * metresPerPoint
         let totalHeight = Float(overlayHeight) * metresPerPoint
         var panelCentreY = -distance * tan(degrees(SeatedLayout.panelCentreDropDegrees))
@@ -2792,7 +2224,8 @@ struct ImmersiveExperienceView: View {
             if let raw = arguments.firstIndex(of:"--preview-text-size").flatMap({ arguments.indices.contains($0+1) ? Int(arguments[$0+1]) : nil }),
                let size = ReadingTextSize(rawValue: raw) { appState.readingTextSize = size }
             if arguments.contains("--preview-closer") { isCloser = true }
-            motion.place(at: StorePath.stops[index]); applyMotion()
+            let previous = index == 0 ? StorePath.viewerStart : (StorePath.stops[index - 1].viewerPath.last ?? StorePath.viewerStart)
+            motion.place(at: StorePath.stops[index], from: previous); applyMotion()
             arrive(at: index); return
         }
         debugAutoStart()
@@ -3005,6 +2438,7 @@ struct ImmersiveExperienceView: View {
             if motion.isFinished { arrive(at: leg) }
         }
         applyMotion()
+        updateCartParking(dt)
         spinCartWheels(dt)
         updateFadeCover(motion.fadeOpacity)
         animateShoppers()
@@ -3131,12 +2565,8 @@ struct ImmersiveExperienceView: View {
     /// The shelf spots each stop's picked items come from (the first few
     /// products on the shelf at eye level, or the display's hero items).
     private func pickAnchors(atStop stop: Int) -> [String] {
-        switch stop {
-        case 0: return ["HeroProduct_0_Apple", "HeroProduct_0_Orange", "HeroProduct_0_Banana"]
-        case 1: return ["HeroProduct_1_Milk", "HeroProduct_1_Yoghurt", "HeroProduct_1_Cheese"]
-        case 2: return (0..<3).map { "Product_Snacks_2_\($0)" }
-        default: return (0..<3).map { "Product_BeveragesR_2_\($0)" }
-        }
+        guard MixWallLayout.pickAnchors.indices.contains(stop) else { return [] }
+        return MixWallLayout.pickAnchors[stop].indices.map { "Anchor_\(stop)_\($0)" }
     }
 
     /// "Your" picks glow soft green on the shelf for about a second, then
@@ -3172,7 +2602,7 @@ struct ImmersiveExperienceView: View {
     /// The product's 3D model if it has been added, otherwise a simple shape
     /// in its colour. Either way the panel shows the product's real name.
     private func productVisual(_ product: GroceryProduct) -> Entity {
-        if let model = product.model, let spec = AssetCatalog.allModels.first(where: { $0.file == model }),
+        if let name = AssetCatalog.productModels[product.id], let spec = AssetCatalog.mixWallProduct(name),
            let instance = StoreAssets.shared.instance(spec, named: product.id) {
             return instance
         }
@@ -3232,11 +2662,16 @@ struct ImmersiveExperienceView: View {
 
     /// Checkout: the items go from the cart onto the belt of the lane in front.
     private func moveItemsToBelt() async throws {
-        let beltTop: Float = StoreAssets.shared.has(AssetCatalog.checkout) ? AssetCatalog.checkoutBeltTop : 0.97
+        // Two neat rows along the belt, starting at the end nearest the participant.
+        let perRow = 6
+        let spacing = (MixWallLayout.beltEndZ - MixWallLayout.beltStartZ) / Float(perRow - 1)
         for (index, item) in collectedItems.enumerated() {
             item.setParent(world, preservingWorldTransform:true)
-            let lift = -item.visualBounds(relativeTo:item).min.y
-            try await arc(item, to: [-1.25 + Float(index) * 0.13, beltTop + lift, -43.0], scale: 1, height: 0.3, duration: 0.6)
+            let lift = -item.visualBounds(relativeTo:item).min.y * item.scale(relativeTo:world).y / max(item.scale.y, 0.0001)
+            let row = Float(index / perRow % 2) * 0.2 - 0.1
+            let target = SIMD3<Float>(MixWallLayout.beltCentreX + row, MixWallLayout.beltTop + lift,
+                                      MixWallLayout.beltStartZ + Float(index % perRow) * spacing)
+            try await arc(item, to: target, scale: item.scale(relativeTo:world).x, height: 0.3, duration: 0.6)
             try await Task.sleep(for:.milliseconds(80))
         }
     }

@@ -31,6 +31,7 @@
 		A1C0FFEE0000000000000013 /* GroceryCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000014 /* GroceryCatalog.swift */; };
 		A1C0FFEE0000000000000015 /* GroceryPredictor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000016 /* GroceryPredictor.swift */; };
 		A1C0FFEE0000000000000017 /* ReadingComfortView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE0000000000000018 /* ReadingComfortView.swift */; };
+		A1C0FFEE0000000000000019 /* MixWallLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0FFEE000000000000001A /* MixWallLayout.swift */; };
 		AE87D280849A647811589103 /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 9315352D45267AA949BEBED2 /* ZIPFoundation */; };
 		D4038A4676BCE0C301521977 /* ArchiveImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 451F9A1E2406694846B2197E /* ArchiveImporter.swift */; };
 		E135AF6F2358AC9A17B311CE /* ZIPFoundation in Frameworks */ = {isa = PBXBuildFile; productRef = 9315352D45267AA949BEBED2 /* ZIPFoundation */; };
@@ -76,6 +77,7 @@
 		A1C0FFEE0000000000000014 /* GroceryCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroceryCatalog.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000016 /* GroceryPredictor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroceryPredictor.swift; sourceTree = "<group>"; };
 		A1C0FFEE0000000000000018 /* ReadingComfortView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingComfortView.swift; sourceTree = "<group>"; };
+		A1C0FFEE000000000000001A /* MixWallLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MixWallLayout.swift; sourceTree = "<group>"; };
 		F6F359E21E0E34E883024AE1 /* ExportJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportJSON.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -234,6 +236,7 @@
 			children = (
 				02153F4B3010D74C001E78A4 /* ScenarioView.swift */,
 				A1C0FFEE0000000000000018 /* ReadingComfortView.swift */,
+				A1C0FFEE000000000000001A /* MixWallLayout.swift */,
 				A1C0FFEE0000000000000002 /* StoreAssets.swift */,
 				A1C0FFEE0000000000000004 /* CartControl.swift */,
 			);
@@ -360,6 +363,7 @@
 				029A90513010B5B6008F273C /* UploadedView.swift in Sources */,
 				02153F4C3010D74C001E78A4 /* ScenarioView.swift in Sources */,
 				A1C0FFEE0000000000000017 /* ReadingComfortView.swift in Sources */,
+				A1C0FFEE0000000000000019 /* MixWallLayout.swift in Sources */,
 				A1C0FFEE0000000000000015 /* GroceryPredictor.swift in Sources */,
 				A1C0FFEE0000000000000013 /* GroceryCatalog.swift in Sources */,
 				A1C0FFEE0000000000000011 /* GroceryEvidence.swift in Sources */,
