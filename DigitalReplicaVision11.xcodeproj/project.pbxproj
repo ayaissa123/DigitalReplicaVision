@@ -320,7 +320,7 @@
 			mainGroup = 02E96F422FF38CE1002DBED1;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				653DD666EAC02C31E1C8A466 /* XCRemoteSwiftPackageReference "ZipFoundation" */,
+				653DD666EAC02C31E1C8A466 /* XCLocalSwiftPackageReference "Packages/ZIPFoundation" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 02E96F4C2FF38CE1002DBED1 /* Products */;
@@ -669,16 +669,12 @@
 		};
 /* End XCConfigurationList section */
 
-/* Begin XCRemoteSwiftPackageReference section */
-		653DD666EAC02C31E1C8A466 /* XCRemoteSwiftPackageReference "ZipFoundation" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/weichsel/ZipFoundation";
-			requirement = {
-				kind = upToNextMajorVersion;
-				minimumVersion = 0.9.16;
-			};
+/* Begin XCLocalSwiftPackageReference section */
+		653DD666EAC02C31E1C8A466 /* XCLocalSwiftPackageReference "Packages/ZIPFoundation" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/ZIPFoundation;
 		};
-/* End XCRemoteSwiftPackageReference section */
+/* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
 		02E96F502FF38CE1002DBED1 /* RealityKitContent */ = {
@@ -687,7 +683,7 @@
 		};
 		9315352D45267AA949BEBED2 /* ZIPFoundation */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = 653DD666EAC02C31E1C8A466 /* XCRemoteSwiftPackageReference "ZipFoundation" */;
+			package = 653DD666EAC02C31E1C8A466 /* XCLocalSwiftPackageReference "Packages/ZIPFoundation" */;
 			productName = ZIPFoundation;
 		};
 /* End XCSwiftPackageProductDependency section */

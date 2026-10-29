@@ -155,7 +155,7 @@ enum SeatedLayout {
     static let autoMoveOfferSeconds: Double = 20
 
     /// Height of END/NEXT plus the reading controls under the panel (points).
-    static var controlsStackHeight: CGFloat { buttonHeight + controlsPadding * 2 + 18 + smallButtonHeight + 20 }
+    static var controlsStackHeight: CGFloat { buttonHeight + controlsPadding * 2 + 18 + smallButtonHeight + 20 + 18 + smallButtonHeight + 20 }
 }
 
 // MARK: - Scenario menu (2D window)
@@ -723,6 +723,35 @@ private struct ReadingControls: View {
     }
 }
 
+/// Always shown under the reading controls: lets the participant have the replica
+/// move by itself instead of pushing the cart. Shows the current choice once automatic.
+private struct MoveModeControl: View {
+    let isAutomatic: Bool
+    let onAutoMove: () -> Void
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        Button(action: onAutoMove) {
+            Text(isAutomatic ? "Moving automatically \u{2713}" : "Move automatically")
+                .font(.system(size: SeatedLayout.smallButtonLabelSize, weight: .bold))
+                .foregroundStyle(isAutomatic ? .white : PanelStyle.green)
+                .frame(minHeight: SeatedLayout.smallButtonHeight)
+                .padding(.horizontal, 28)
+                .background(isAutomatic ? PanelStyle.green : PanelStyle.paper, in: shape)
+                .overlay { shape.strokeBorder(PanelStyle.green, lineWidth: 3) }
+                .contentShape(.hoverEffect, shape)
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .hoverEffect(.highlight)
+        .disabled(isAutomatic)
+        .padding(.horizontal, SeatedLayout.controlsPadding + 4)
+        .padding(.vertical, 10)
+        .frame(width: SeatedLayout.buttonWidth * 2 + SeatedLayout.buttonSpacing + SeatedLayout.controlsPadding * 2)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+
 /// What sits above the buttons.
 enum GroceryOverlayMode: Equatable {
     /// Before the first stop: "you are your digital replica", with a progress line.
@@ -791,6 +820,8 @@ private struct GroceryScenarioOverlay: View {
     let nextEnabled: Bool
     let onEnd: () -> Void
     let onNext: () -> Void
+    /// True once the replica moves by itself (chosen, or hands unavailable).
+    let isAutoMove: Bool
     let onAutoMove: () -> Void
     let onSmaller: () -> Void
     let onLarger: () -> Void
@@ -807,7 +838,7 @@ private struct GroceryScenarioOverlay: View {
                 switch mode {
                 case .intro(let progress):
                     GroceryIntroPanel(progress: progress, scale: scale)
-                case .status(let text, let offerAutoMove):
+                case .status(let text, _):
                     VStack(spacing: 18) {
                         Text(text)
                             .font(.system(size: SeatedLayout.statusLabelSize * scale, weight: .semibold))
@@ -816,20 +847,6 @@ private struct GroceryScenarioOverlay: View {
                             .padding(.horizontal, 28).padding(.vertical, 14)
                             .background(PanelStyle.paper, in: Capsule())
                             .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
-                        if offerAutoMove {
-                            Button(action: onAutoMove) {
-                                Text("Move automatically")
-                                    .font(.system(size: SeatedLayout.statusLabelSize * scale, weight: .semibold))
-                                    .foregroundStyle(PanelStyle.green)
-                                    .padding(.horizontal, 28).padding(.vertical, 14)
-                                    .background(PanelStyle.paper, in: Capsule())
-                                    .overlay { Capsule().strokeBorder(PanelStyle.green, lineWidth: 3) }
-                                    .contentShape(.hoverEffect, Capsule())
-                                    .contentShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                            .hoverEffect(.highlight)
-                        }
                     }
                 case .loading(let title, let stepNumber, let stepCount):
                     GroceryLoadingPanel(title: title, stepNumber: stepNumber, stepCount: stepCount, scale: scale)
@@ -841,6 +858,7 @@ private struct GroceryScenarioOverlay: View {
             VStack(spacing: 18) {
                 GroceryScenarioControls(nextTitle: nextTitle, nextEnabled: nextEnabled, onEnd: onEnd, onNext: onNext)
                 ReadingControls(size: textSize, isCloser: isCloser, onSmaller: onSmaller, onLarger: onLarger, onDistance: onDistance)
+                MoveModeControl(isAutomatic: isAutoMove, onAutoMove: onAutoMove)
             }
         }
         .frame(width: SeatedLayout.panelMaxWidth)
@@ -1640,6 +1658,7 @@ struct ImmersiveExperienceView: View {
                     nextEnabled: nextControlIsEnabled,
                     onEnd: endControlTapped,
                     onNext: nextControlTapped,
+                    isAutoMove: controlMode == .auto,
                     onAutoMove: switchToAutoMove,
                     onSmaller: { changeTextSize(textSize.smaller) },
                     onLarger: { changeTextSize(textSize.larger) },
@@ -2263,7 +2282,7 @@ struct ImmersiveExperienceView: View {
         controlMode = .auto
         offerAutoMove = false
         handInput.stop()
-        print("[Scenario] Cart control mode: auto (switched with “Move automatically” after \(Int(SeatedLayout.autoMoveOfferSeconds)) s without movement)")
+        print("[Scenario] Cart control mode: auto (switched with “Move automatically”)")
     }
 
     /// A button press never turns into a grip on the cart.

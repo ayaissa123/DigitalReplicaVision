@@ -14,6 +14,13 @@ enum ArchiveImporter {
         }
     }
 
+    /// One file in the upload, possibly inside a zip that was inside the uploaded zip.
+    private struct Source {
+        let archive: Archive
+        let entry: Entry
+        var path: String { entry.path }
+    }
+
     static func scan(_ archive: Archive, platform: Platform, replacing original: ParticipantData,
                      now: Date = Date()) throws -> Result {
         var data = original
@@ -23,14 +30,43 @@ enum ArchiveImporter {
         var matched = 0
         var usableRecords = 0
         var expected = 1
-        let entries = archive.filter {
-            $0.type == .file && !$0.path.hasPrefix("__MACOSX/") && !($0.path as NSString).lastPathComponent.hasPrefix("._")
-        }.sorted { $0.path < $1.path }
+        func usable(_ entry: Entry) -> Bool {
+            entry.type == .file && !entry.path.hasPrefix("__MACOSX/") && !(entry.path as NSString).lastPathComponent.hasPrefix("._")
+        }
+        var entries = archive.filter(usable).map { Source(archive: archive, entry: $0) }
+        // Google Takeout often arrives as several "takeout-…-N-001.zip" parts, and
+        // participants sometimes zip those parts together. Open zips inside the zip too.
+        var nestedFiles: [URL] = []
+        defer { for url in nestedFiles { try? FileManager.default.removeItem(at: url) } }
+        if platform == .google {
+            var seen = Set<String>()
+            for source in entries where source.path.lowercased().hasSuffix(".zip") {
+                // The same part zipped twice ("… 2.zip") is only read once.
+                let key = "\(source.entry.checksum)-\(source.entry.uncompressedSize)"
+                guard seen.insert(key).inserted else {
+                    details.append("Skipped duplicate: \(source.path)")
+                    continue
+                }
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("nested-\(UUID().uuidString).zip")
+                nestedFiles.append(url)
+                guard (try? archive.extract(source.entry, to: url)) != nil,
+                      let inner = try? Archive(url: url, accessMode: .read) else {
+                    details.append("Could not open: \(source.path)")
+                    continue
+                }
+                let innerEntries = inner.filter(usable)
+                details.append("Opened: \(source.path) (\(innerEntries.count) files)")
+                entries += innerEntries.map { Source(archive: inner, entry: $0) }
+            }
+            entries.removeAll { $0.path.lowercased().hasSuffix(".zip") }
+        }
+        entries.sort { $0.path < $1.path }
         func files(_ predicate: (String) -> Bool) throws -> [(path: String, raw: Data)] {
             let selected = entries.filter { predicate($0.path.lowercased()) }
-            return try selected.map { entry in
+            return try selected.map { source in
+                let entry = source.entry
                 var raw = Data()
-                _ = try archive.extract(entry) { chunk in
+                _ = try source.archive.extract(entry) { chunk in
                     guard raw.count + chunk.count <= 256 * 1024 * 1024 else {
                         throw ImportError.invalid("An export file exceeds the 256 MB import limit. Export a smaller date range.")
                     }
