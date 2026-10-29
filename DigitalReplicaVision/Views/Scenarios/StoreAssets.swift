@@ -71,7 +71,7 @@ nonisolated enum AssetCatalog {
         ("Mix_Can_soda_1", 0.140), ("Mix_Carrot", 0.190), ("Mix_Cheese_1_1", 0.370),
         ("Mix_Cheese_6_1", 0.110), ("Mix_Cucumber", 0.160), ("Mix_Garlic", 0.070),
         ("Mix_Icecream_5_1", 0.160), ("Mix_Lemon", 0.120), ("Mix_Mushroom", 0.050),
-        ("Mix_Orange", 0.080), ("Mix_Pack_chips_1", 0.350), ("Mix_Pack_chips_5", 0.350),
+        ("Mix_Orange", 0.080), ("Mix_Pack_chips_1", 0.350), ("Mix_Pack_chips_5", 0.350), ("Mix_Pack_chips_4", 0.350), ("Mix_Pack_chips_7", 0.350),
         ("Mix_Pack_coffe_1", 0.200), ("Mix_Pack_crips_1", 0.100), ("Mix_Pack_pasta_1", 0.250),
         ("Mix_Papaya", 0.150), ("Mix_Pear", 0.140), ("Mix_Potato", 0.130),
         ("Mix_Tomato", 0.120), ("Mix_apple", 0.070), ("Mix_banana", 0.190),

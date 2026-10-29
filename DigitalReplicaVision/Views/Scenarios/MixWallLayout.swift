@@ -29,18 +29,18 @@ enum MixWallLayout {
         StoreStop(name: "Dairy", sign: "Signboard_7_milk",
                   viewerPath: [FloorPoint(12.2, -7.4), FloorPoint(2.2, -7.4), FloorPoint(2.2, -7.7)], viewerFacing: 0, panelDistance: 1.2),
         StoreStop(name: "Pantry Snacks", sign: "Signboard_5_chipspasta",
-                  viewerPath: [FloorPoint(0.5, -7.75), FloorPoint(0.5, -3)], viewerFacing: degrees(90), panelDistance: 0.65),
+                  viewerPath: [FloorPoint(0.5, -7.75)], viewerFacing: degrees(180), panelDistance: 1.35),
         StoreStop(name: "Drinks", sign: "Signboard_8_water",
-                  viewerPath: [FloorPoint(0.5, -7.75), FloorPoint(-3.8, -7.7)], viewerFacing: 0, panelDistance: 1.2),
+                  viewerPath: [FloorPoint(-3.8, -7.7)], viewerFacing: 0, panelDistance: 1.2),
         StoreStop(name: "At the Checkout", sign: "Signboard_16_checkoutspunter",
-                  viewerPath: [FloorPoint(0.5, -7.75), FloorPoint(0.5, 1.24)], viewerFacing: degrees(180), panelDistance: 1.35),
+                  viewerPath: [FloorPoint(0.45, -7.75), FloorPoint(0.45, 1.24)], viewerFacing: degrees(180), panelDistance: 1.35),
     ]
 
     /// Three shelf spots per stop (stops 1-4), on the shelf the participant faces.
     static let pickAnchors: [[PickAnchor]] = [
         [PickAnchor(model: "Mix_Orange", position: [10.258, 1.002, -2.441], orientation: simd_quatf(ix: 0.238, iy: 0.888, iz: 0.102, r: -0.381), height: 0.077), PickAnchor(model: "Mix_apple", position: [10.314, 1.094, -2.254], orientation: simd_quatf(ix: 0.489, iy: -0.443, iz: 0.545, r: 0.517), height: 0.075), PickAnchor(model: "Mix_Pear", position: [10.169, 0.966, -2.854], orientation: simd_quatf(ix: 0.632, iy: 0.728, iz: 0.212, r: 0.161), height: 0.078)],
         [PickAnchor(model: "Mix_Box_milk_2_5", position: [2.194, 1, -9.277], orientation: simd_quatf(ix: 0, iy: -0.023, iz: 0, r: 1), height: 0.176), PickAnchor(model: "Mix_Bottle_milk_m_1", position: [1.953, 1.001, -9.344], orientation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), height: 0.282), PickAnchor(model: "Mix_Box_milk_2_5", position: [2.194, 1, -9.38], orientation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), height: 0.176)],
-        [PickAnchor(model: "Mix_Pack_chips_5", position: [-0.351, 0.765, -2.984], orientation: simd_quatf(ix: -0.242, iy: 0.664, iz: 0.242, r: 0.664), height: 0.349), PickAnchor(model: "Mix_Pack_chips_5", position: [-0.465, 0.765, -2.984], orientation: simd_quatf(ix: -0.242, iy: 0.664, iz: 0.242, r: 0.664), height: 0.349), PickAnchor(model: "Mix_Pack_chips_5", position: [-0.584, 0.765, -2.984], orientation: simd_quatf(ix: -0.242, iy: 0.664, iz: 0.242, r: 0.664), height: 0.349)],
+        [PickAnchor(model: "Mix_Pack_chips_1", position: [-0.351, 0.765, -5.3], orientation: simd_quatf(ix: -0.242, iy: 0.664, iz: 0.242, r: 0.664), height: 0.349), PickAnchor(model: "Mix_Pack_chips_4", position: [-0.348, 1.468, -5.52], orientation: simd_quatf(ix: -0.24, iy: 0.659, iz: -0.244, r: -0.67), height: 0.349), PickAnchor(model: "Mix_Pack_chips_1", position: [-0.348, 0.767, -5.531], orientation: simd_quatf(ix: -0.24, iy: 0.659, iz: -0.244, r: -0.67), height: 0.349)],
         [PickAnchor(model: "Mix_Bottle_5", position: [-3.739, 1.003, -9.317], orientation: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), height: 0.17), PickAnchor(model: "Mix_Bottle_water_s_1", position: [-4.046, 1, -9.3], orientation: simd_quatf(ix: 0, iy: 0.991, iz: 0, r: -0.131), height: 0.242), PickAnchor(model: "Mix_Bottle_5", position: [-3.605, 1.003, -9.317], orientation: simd_quatf(ix: 0, iy: 0.134, iz: 0, r: 0.991), height: 0.17)],
     ]
 
