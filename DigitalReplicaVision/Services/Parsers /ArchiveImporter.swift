@@ -50,7 +50,7 @@ enum ArchiveImporter {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("nested-\(UUID().uuidString).zip")
                 nestedFiles.append(url)
                 guard (try? archive.extract(source.entry, to: url)) != nil,
-                      let inner = try? Archive(url: url, accessMode: .read) else {
+                      let inner = try? Archive(url: url, accessMode: .read, pathEncoding: nil) else {
                     details.append("Could not open: \(source.path)")
                     continue
                 }
@@ -228,20 +228,23 @@ enum ArchiveImporter {
             if !searches.isEmpty {
                 data.instagramTopics = topicFiles.flatMap(InstagramParser.parseTopics)
                 data.instagramSearches = searches
+                if topicFiles.isEmpty {
+                    // Current Instagram exports have no topics file at all, so the
+                    // searches are the whole usable export, not a partial one.
+                    record("keyword searches", searches.count)
+                    details.append("No your_topics.json: current Instagram exports leave it out, so only keyword searches are used.")
+                    break
+                }
                 expected = 2
                 record("topics", data.instagramTopics.count)
                 record("keyword searches", searches.count)
                 if data.instagramTopics.isEmpty {
-                    if topicFiles.isEmpty {
-                        notes.append("no your_topics.json file found in this export")
-                    } else {
-                        let recognized = topicFiles.allSatisfy {
-                            (ExportJSON.object($0) as? [String: Any])?["topics_your_topics"] is [Any]
-                        }
-                        notes.append(recognized
-                            ? "your_topics.json found but its topics list is empty"
-                            : "your_topics.json found but its structure isn't recognised")
+                    let recognized = topicFiles.allSatisfy {
+                        (ExportJSON.object($0) as? [String: Any])?["topics_your_topics"] is [Any]
                     }
+                    notes.append(recognized
+                        ? "your_topics.json found but its topics list is empty"
+                        : "your_topics.json found but its structure isn't recognised")
                 }
                 break
             }

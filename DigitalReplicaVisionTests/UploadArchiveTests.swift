@@ -39,4 +39,38 @@ struct UploadArchiveTests {
         #expect(result.data.googleSearches == ["cheap dinner ideas"])
         #expect(result.status.details.contains { $0.hasPrefix("Skipped duplicate") })
     }
+
+    /// Current Instagram exports have searches but no your_topics.json; that is a
+    /// complete upload, not one flagged as missing data.
+    @Test func instagramExportWithoutTopicsFileIsComplete() throws {
+        let archive = try Archive(accessMode: .create)
+        let searches = Data(#"{"searches_keyword":[{"string_map_data":{"Search":{"value":"easy pasta"}}},{"string_map_data":{"Search":{"value":"oat milk"}}},{"string_map_data":{"Search":{"value":"aldi specials"}}}]}"#.utf8)
+        try archive.addEntry(with: "logged_information/recent_searches/word_or_phrase_searches.json", type: .file,
+                             uncompressedSize: Int64(searches.count)) { offset, size in
+            searches.subdata(in: Int(offset)..<Int(offset) + size)
+        }
+        let result = try ArchiveImporter.scan(try Archive(data: archive.data!, accessMode: .read), platform: .instagram, replacing: ParticipantData())
+        #expect(result.data.instagramSearches == ["easy pasta", "oat milk", "aldi specials"])
+        #expect(!result.status.isPartial)
+        #expect(result.status.summary == "3 keyword searches")
+    }
+
+    /// The picked file is copied into the app before it is opened, and a file that
+    /// isn't on the device gives a clear message instead of "No such file or directory".
+    @Test func pickedFileIsCopiedBeforeOpening() throws {
+        let original = FileManager.default.temporaryDirectory.appendingPathComponent("picked-\(UUID().uuidString).zip")
+        try Data("zip bytes".utf8).write(to: original)
+        defer { try? FileManager.default.removeItem(at: original) }
+        let copy = try UploadView.localCopy(of: original)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        #expect(copy != original)
+        #expect(try Data(contentsOf: copy) == Data("zip bytes".utf8))
+
+        let missing = FileManager.default.temporaryDirectory.appendingPathComponent("not-downloaded.zip")
+        #expect {
+            _ = try UploadView.localCopy(of: missing)
+        } throws: { error in
+            error.localizedDescription.contains("not downloaded to this headset")
+        }
+    }
 }

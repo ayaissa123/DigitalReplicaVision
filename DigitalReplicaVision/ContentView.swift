@@ -25,7 +25,8 @@ struct ContentView: View {
             "Something went wrong",
             isPresented: Binding(
                 get: { appState.errorMessage != nil },
-                set: { isPresented in if !isPresented { appState.errorMessage = nil } }
+                // Cleared on the next turn of the main loop, not while SwiftUI is updating the view.
+                set: { isPresented in if !isPresented { DispatchQueue.main.async { appState.errorMessage = nil } } }
             )
         ) {
             Button("OK") { appState.errorMessage = nil }

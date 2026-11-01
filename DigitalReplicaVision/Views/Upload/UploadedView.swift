@@ -60,12 +60,13 @@ struct UploadView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .fieldBackground()
             .navigationTitle("Load Participant Data")
-            .fileImporter(
-                isPresented: $showPicker,
-                allowedContentTypes: [.zip, .commaSeparatedText],
-                allowsMultipleSelection: false
-            ) { result in
-                Task { await handlePick(result) }
+            // The picker downloads a full copy first (asCopy), so files kept online in
+            // OneDrive or iCloud Drive open reliably instead of failing with "No such file".
+            .sheet(isPresented: $showPicker) {
+                DocumentPicker(types: [.zip, .commaSeparatedText]) { result in
+                    showPicker = false
+                    Task { await handlePick(result) }
+                }
             }
             .overlay(alignment: .bottom) {
                 if let toast {
@@ -104,16 +105,18 @@ struct UploadView: View {
               let url = urls.first
         else { return }
 
-        guard url.startAccessingSecurityScopedResource() else {
-            appState.errorMessage = "Unable to access the selected file. Select it again in Files."
-            return
-        }
-        defer { url.stopAccessingSecurityScopedResource() }
+        // A copied file belongs to the app and needs no security scope; only stop what was started.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
         do {
             let status: PlatformUploadStatus
             if url.pathExtension.lowercased() == "zip" {
-                let archive = try Archive(url: url, accessMode: .read)
+                // A file in iCloud Drive may only be a placeholder on the headset, so opening it
+                // directly fails with "No such file or directory". Download and copy it first.
+                let local = try await Task.detached { try Self.localCopy(of: url) }.value
+                defer { try? FileManager.default.removeItem(at: local) }
+                let archive = try Archive(url: local, accessMode: .read)
                 let imported = try ArchiveImporter.scan(archive, platform: platform, replacing: appState.participantData)
                 appState.participantData = imported.data
                 status = imported.status
@@ -140,9 +143,28 @@ struct UploadView: View {
             toast = status.isPartial
                 ? "\(platform.title): some sections are missing or empty"
                 : "\(platform.title) loaded — \(status.summary)"
+        } catch let error as Archive.ArchiveError {
+            // A zip whose end is missing (usually a download that didn't finish) or that isn't a zip at all.
+            appState.errorMessage = "\"\(url.lastPathComponent)\" isn't a complete zip file. It was probably cut short while downloading. Download the export again, check it opens on a computer, then upload it again. (\(error))"
         } catch {
             appState.errorMessage = error.localizedDescription
         }
+    }
+
+    /// Copies the picked file into the app's temporary folder, letting the system
+    /// download it first if it is still in iCloud Drive (or another cloud folder).
+    nonisolated static func localCopy(of url: URL) throws -> URL {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("upload-\(UUID().uuidString).\(url.pathExtension)")
+        var coordinationError: NSError?
+        var copyError: Error?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+            do { try FileManager.default.copyItem(at: readable, to: destination) } catch { copyError = error }
+        }
+        if coordinationError != nil || copyError != nil {
+            throw ArchiveImporter.ImportError.invalid("The file \"\(url.lastPathComponent)\" couldn't be read. It may still be in iCloud and not downloaded to this headset. Open the Files app, tap the file once to download it (wait for the cloud icon to go), then upload it again.")
+        }
+        return destination
     }
 
 
@@ -225,6 +247,38 @@ private struct PlatformCard: View {
             Text("Not uploaded yet")
                 .font(.system(size: 12))
                 .foregroundStyle(.fieldInkMuted)
+        }
+    }
+}
+
+// MARK: - File picker
+
+/// Files picker that hands the app its own downloaded copy of the chosen file.
+private struct DocumentPicker: UIViewControllerRepresentable {
+    let types: [UTType]
+    let onPick: (Result<[URL], Error>) -> Void
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let onPick: (Result<[URL], Error>) -> Void
+        init(onPick: @escaping (Result<[URL], Error>) -> Void) { self.onPick = onPick }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            onPick(.success(urls))
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            onPick(.success([]))
         }
     }
 }
